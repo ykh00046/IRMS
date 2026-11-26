@@ -1,10 +1,34 @@
-from typing import Any, Literal
+import re
+from datetime import date
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from ..auth import ACCESS_LEVEL_LABEL
 from ..db import row_to_dict
 from ..services.blend_service import BLEND_TOTAL_MAX_G
+
+_ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _validate_work_date(value: str) -> str:
+    """작업일은 달력에 있는 날짜를 'YYYY-MM-DD' 로만 받는다(변환하지 않는다).
+
+    예전에는 길이(8~10자)만 봐서 2026-13-45 가 저장되고 LOT 이 그 숫자로 채번됐다.
+    20260705 처럼 ISO 가 아닌 표기도 그대로 저장돼, work_date 를 문자열로 비교하는
+    기간 조회·분석·DHR 일괄 출력에서 빠졌다. 화면(input type=date)은 항상 ISO 를 보낸다.
+    """
+    if not _ISO_DATE_RE.fullmatch(value):
+        raise ValueError("작업일은 YYYY-MM-DD 형식으로 입력하세요.")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError("작업일이 달력에 없는 날짜입니다.") from None
+    return value
+
+
+# 저장되거나 LOT 채번에 쓰이는 작업일 — 배합 생성·수정·연속·일괄·배치 폐기가 공유한다.
+WorkDate = Annotated[str, AfterValidator(_validate_work_date)]
 
 
 class LoginRequest(BaseModel):
@@ -229,7 +253,7 @@ class BlendBatchDiscardBody(BaseModel):
     """
     recipe_id: int | None = Field(default=None, gt=0)
     product_name: str = Field(min_length=1, max_length=200)
-    work_date: str = Field(min_length=8, max_length=10)
+    work_date: WorkDate
     total_amount: float | None = Field(default=None, gt=0)
     reason: str = Field(min_length=1, max_length=500)
     source: str = Field(pattern="^(overweight|rescale_limit|manual)$")
@@ -253,7 +277,7 @@ class BlendCreateBody(BaseModel):
     ink_name: str | None = Field(default=None, max_length=200)
     position: str | None = Field(default=None, max_length=200)
     worker: str = Field(min_length=1, max_length=100)
-    work_date: str = Field(min_length=8, max_length=10)
+    work_date: WorkDate
     work_time: str | None = Field(default=None, max_length=8)
     # 총량 상한 = BLEND_TOTAL_MAX_G(200,000 g). 예전 10,000,000 g(10톤)은 사실상
     # 제약이 아니어서 자릿수 오타가 그대로 저장됐다. 현장 1회 상한(25,000 g)에서
@@ -319,7 +343,7 @@ class BlendContinuousBody(BaseModel):
     product_name: str = Field(min_length=1, max_length=200)
     ink_name: str | None = Field(default=None, max_length=200)
     position: str | None = Field(default=None, max_length=200)
-    work_date: str = Field(min_length=8, max_length=10)
+    work_date: WorkDate
     work_time: str | None = Field(default=None, max_length=8)
     total_amount: float = Field(gt=0, le=BLEND_TOTAL_MAX_G)   # 전 로트 동일 총량(기본)
     scale: str | None = Field(default=None, max_length=100)
@@ -416,7 +440,7 @@ class BlendApprovalBody(BaseModel):
 
 
 class BlendBulkEntryBody(BaseModel):
-    work_date: str = Field(min_length=8, max_length=10)
+    work_date: WorkDate
     total_amount: float = Field(gt=0, le=BLEND_TOTAL_MAX_G)
     work_time: str | None = Field(default=None, max_length=8)
     note: str | None = Field(default=None, max_length=1000)

@@ -157,11 +157,6 @@ def test_bulk_empty_entries_is_400():
     assert _bulk(client, csrf, rid, worker, []).status_code == 400
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: work_date 는 길이(8~10자)만 검사한다 — 달력에 없는 날짜(2026-13-45)도 "
-    "저장되고 LOT 이 {제품}261345NN 으로 채번된다. src/routers/models.py:419",
-)
 def test_bulk_rejects_impossible_calendar_date():
     client, csrf = _mgmt_client()
     rid, prod, worker = _setup(client, csrf)
@@ -170,12 +165,6 @@ def test_bulk_rejects_impossible_calendar_date():
     assert _rows_for(prod) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: ISO 가 아닌 작업일(20260705)이 그대로 저장된다. 기간 조회는 "
-    "work_date 를 'YYYY-MM-DD' 문자열로 비교하므로(blend_service.py:848 등) 이 기록은 "
-    "7월 조회에서 빠진다. src/routers/models.py:419",
-)
 def test_bulk_non_iso_work_date_is_rejected_or_normalised():
     client, csrf = _mgmt_client()
     rid, prod, worker = _setup(client, csrf)
