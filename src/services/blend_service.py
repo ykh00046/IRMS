@@ -2084,11 +2084,15 @@ def unresolved_lot_acks(
         FROM blend_lot_acks a
         JOIN blend_records br ON br.id = a.record_id
         WHERE br.status = 'completed'
-        ORDER BY a.created_at ASC, a.id ASC
+        ORDER BY a.created_at DESC, a.id DESC
         LIMIT ?
         """,
         (int(limit),),
     ).fetchall()
+    # 상한에 걸리면 잘리는 쪽은 오래된 건이어야 한다. 종전(오래된 순 LIMIT)에는 해소된 ack 도
+    # 지워지지 않고 쌓여, 누적이 상한을 넘는 순간부터 새 불일치가 화면에 나오지 않았다
+    # (2026-11-26 검토 2-6). 최신부터 자른 뒤 내보내는 순서는 종전대로 오래된 것부터.
+    rows = rows[::-1]
     if not rows:
         return {"items": [], "resolved": 0}
 
