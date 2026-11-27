@@ -155,7 +155,15 @@ def has_update() -> bool:
         _git("fetch", "origin", "main")
         local = _git("rev-parse", "HEAD", capture=True).stdout.strip()
         remote = _git("rev-parse", "origin/main", capture=True).stdout.strip()
-        return bool(local) and bool(remote) and local != remote
+        if not (local and remote) or local == remote:
+            return False
+        # 해시가 다르다고 곧 '받을 것이 있다'는 아니다. 운영 PC 에 로컬 커밋만 있고 원격은
+        # 그대로면 git pull 은 아무것도 하지 않는데, 종전 판정(local != remote)은 매 주기
+        # 참이 되어 10분마다 DB 백업·pip·재시작을 되풀이했다. 원격 커밋이 이미 로컬 이력에
+        # 들어 있으면(종료 코드 0) 업데이트가 아니다. 1 이면 원격에 새 커밋이 있다.
+        # 그 밖의 코드(판정 자체가 실패)는 종전대로 '다르면 업데이트'로 둔다.
+        contained = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", capture=True)
+        return contained.returncode != 0
     except subprocess.TimeoutExpired as exc:
         # git 이 응답하지 않음(자격증명 대기 등) — 상태 파일에 남겨 '멈춘 줄 몰랐다'를 막는다.
         log(f"[중요] 업데이트 확인이 시간 초과됐습니다: {exc}")
