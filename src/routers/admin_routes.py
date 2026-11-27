@@ -131,7 +131,9 @@ def build_router() -> APIRouter:
         """전체 배합 기록을 Google Sheets에 백업."""
         current_user = get_current_user(request)
         with get_connection() as connection:
-            recs = blend_service.list_blend_records(connection, limit=10000)
+            # 전체 백업은 건수로 자르지 않는다 — 10,000건 상한이 오래된 기록을 조용히 뺐다
+            # (2026-11-26 검토 2-2). 취소 기록은 시트에 상태 열이 없어 넣지 않는다(종전과 같음).
+            recs = blend_service.list_blend_records(connection, limit=None)
             full = [blend_service.get_blend_record(connection, r["id"]) for r in recs]
         ok, message = sheets_backup.push_records([r for r in full if r])
         with get_connection() as connection:

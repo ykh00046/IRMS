@@ -3303,11 +3303,12 @@ def list_blend_records(
     worker: str | None = None,
     product: str | None = None,
     search: str | None = None,
-    limit: int = 200,
+    limit: int | None = 200,
     include_canceled: bool = False,
     only_unacked: bool = False,
     test: str = "all",
 ) -> list[dict[str, Any]]:
+    # limit=None 은 상한 없음 — 전체 백업처럼 '전부' 가 필요한 호출용(SQLite LIMIT -1).
     # test: all(기본 — 시험 포함) | only(시험만) | exclude(시험 제외). 기록 조회 화면의
     # '시험' 필터. 기본이 all 인 이유는 기록은 '일어난 일 전부' 를 보여 주는 화면이고,
     # 격리가 필요한 곳(대시보드·분석·LOT 이력)은 각자 exclude 를 SQL 에 박고 있기 때문이다.
@@ -3352,7 +3353,7 @@ def list_blend_records(
         like = f"%{search}%"
         params.extend([like, like, like, like])
     where = " AND ".join(clauses) if clauses else "1=1"
-    params.append(int(limit))
+    params.append(-1 if limit is None else int(limit))
     # 제품 품목코드는 기록의 스냅샷 우선, 없으면(구 기록) 레시피 조인 폴백.
     code_expr = product_code_select_expr(connection)
     # 증량/수기 미확인 배지 — 종전에는 화면이 /blend/rescales/summary(무조건 최신
