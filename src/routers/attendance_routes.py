@@ -193,10 +193,13 @@ def build_router() -> APIRouter:
         """
         require_irms_manager(request)
         year_month = _resolve_month(month)
+        # 그달 파일이 없는 것과 '이상 0건' 을 구분한다 — 둘 다 빈 목록이라 화면이 가를 수 없었다.
+        file_missing = False
         try:
             items = excel_service.detect_month_anomalies(year_month)
         except excel_service.MonthFileNotFound:
             items = []
+            file_missing = True
         except excel_service.FileLocked:
             raise HTTPException(status_code=503, detail="FILE_LOCKED_RETRY")
         return {
@@ -204,6 +207,7 @@ def build_router() -> APIRouter:
             "items": items,
             "total": len(items),
             "detail_total": sum(len(i.get("details") or []) for i in items),
+            "file_missing": file_missing,
             "available_months": excel_service.available_months(),
         }
 
