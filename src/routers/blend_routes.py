@@ -1793,6 +1793,14 @@ def build_router() -> APIRouter:
         record = blend_service.get_blend_record(connection, record_id)
         if not record:
             raise HTTPException(status_code=404, detail="배합 기록을 찾을 수 없습니다.")
+        # 취소한 기록은 정정하지 않는다. 정정이 updated_at 을 갱신해 3일 뒤 자동 삭제가
+        # 밀리고, 삭제 때 남는 보관본의 취소 시각이 정정 시각으로 기록된다(2026-11-26 검토 2-3).
+        # 고쳐야 하면 먼저 복원한다.
+        if record.get("status") == "canceled":
+            raise HTTPException(
+                status_code=409,
+                detail="취소한 기록은 수정할 수 없습니다. 먼저 복원한 뒤 수정하세요.",
+            )
         # 제품명은 수정 불가 — product_lot 이 {제품명}{YYMMDD}{순번} 이라 제품명만 바꾸면
         # LOT 접두사가 옛 제품명으로 남아 기록과 어긋난다(감사 F-8). LOT 을 새로 채번하면
         # 이미 출력·보관된 DHR 문서와 어긋나므로(F-1 이 막으려던 바로 그 오염) 재채번도 안 한다.
