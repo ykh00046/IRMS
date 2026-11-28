@@ -91,3 +91,53 @@ def test_stale_when_not_updated_for_a_day(monkeypatch):
         )
         conn.commit()
         assert recipe_usage_service.latest_watch(conn, source=src)["stale"] is True
+
+
+# ── 수집 상태(health) — 수신 상태 응답에 '[상태]' 확인 필요 항목만 싣는다(2026-11-28) ──────────
+def _status_items():
+    return [
+        {"kind": "[상태] 추출 안 된 사진", "code": "", "name": "", "detail": "3장 (2026-11-20~2026-11-26) 합계 미포함",
+         "action_needed": True},
+        {"kind": "[상태] 참고", "code": "", "name": "", "detail": "확인 필요 아님", "action_needed": False},
+        {"kind": "레시피 코드 미확정", "code": "", "name": "SECRET-MATERIAL", "detail": "2026-11-01 부터 1.234 kg",
+         "action_needed": True},
+    ]
+
+
+def test_status_carries_only_status_action_items(monkeypatch):
+    app = _app(monkeypatch)
+    lan = _lan(app)
+    src = "t-health-" + uuid.uuid4().hex[:6]
+
+    before = lan.get("/api/public/recipe-usage/status", params={"source": src}).json()
+    assert before["received"] is False                      # 장부 수신 여부의 뜻은 그대로
+    assert before["health"] == {"received": False, "stale": False, "items": []}
+
+    assert lan.post("/api/intake/recipe-watch", json={"source": src, "items": _status_items()}).status_code == 200
+    st = lan.get("/api/public/recipe-usage/status", params={"source": src}).json()
+    assert st["received"] is False                          # 감시 목록만 왔고 장부는 아직
+    health = st["health"]
+    assert health["received"] is True and health["stale"] is False and health["received_at"]
+    assert health["items"] == [
+        {"kind": "[상태] 추출 안 된 사진", "detail": "3장 (2026-11-20~2026-11-26) 합계 미포함"},
+    ]
+    assert "SECRET-MATERIAL" not in str(st)                 # 다른 항목의 자재 이름은 공개 응답에 나가지 않는다
+
+    # 목록이 비면 상태 항목도 사라진다
+    lan.post("/api/intake/recipe-watch", json={"source": src, "items": []})
+    assert lan.get("/api/public/recipe-usage/status", params={"source": src}).json()["health"]["items"] == []
+
+
+def test_status_health_goes_stale_with_the_watch(monkeypatch):
+    from src.db import get_connection
+    from src.services import recipe_usage_service
+
+    app = _app(monkeypatch)
+    lan = _lan(app)
+    src = "t-health-" + uuid.uuid4().hex[:6]
+    lan.post("/api/intake/recipe-watch", json={"source": src, "items": _status_items()})
+    with get_connection() as conn:
+        conn.execute("UPDATE recipe_watch_latest SET received_at = '2026-01-01T00:00:00Z' WHERE source = ?", (src,))
+        conn.commit()
+        st = recipe_usage_service.import_status(conn, source=src)
+    assert st["health"]["stale"] is True and len(st["health"]["items"]) == 1

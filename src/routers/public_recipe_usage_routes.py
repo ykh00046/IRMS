@@ -14,6 +14,7 @@
     GET /public/recipe-usage?start_date&end_date&group=total|day|month&kind=A|B|all
     GET /public/recipe-usage/status
         material-usage 와 같은 내부망/트레이 토큰 보호(main.py protected_prefixes).
+        status 응답의 health(선택 필드, 2026-11-28) = 감시 목록 중 '[상태]' 확인 필요 항목(종류·건수·시각만).
 
 배합 기록·반제품제조 불출량(material-usage)은 건드리지 않는다.
 `from __future__ import annotations` 사용 금지(FastAPI 본문 모델 해석).

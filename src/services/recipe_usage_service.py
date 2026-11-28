@@ -6,7 +6,7 @@
 
 - replace_snapshot: (source, first_day~through) 를 한 트랜잭션에서 지우고 통째로 넣는다(멱등).
 - usage_periods:    기간·그룹(total/day/month)·종류(A 원재료 / B 반제품 / all) 집계.
-- import_status:    마지막 수신 — 대시보드가 '오래된 숫자' 경고에 쓴다.
+- import_status:    마지막 수신 — 대시보드가 '오래된 숫자' 경고에 쓴다. health = 수집 상태 항목(intake_health).
 """
 
 import json
@@ -130,16 +130,52 @@ def import_status(connection: sqlite3.Connection, *, source: str = DEFAULT_SOURC
         """,
         (source,),
     ).fetchone()
+    health = intake_health(connection, source=source)
     if row is None:
-        return {"source": source, "received": False}
+        return {"source": source, "received": False, "health": health}
     out = dict(row)
     out["unknown_codes"] = json.loads(out["unknown_codes"] or "[]")
     out["received"] = True
+    out["health"] = health
     return out
 
 
 # ── 원재료·코드 감시(Recipe-Intake watch_codes) ─────────────────────────
 WATCH_STALE_HOURS = 24  # 이보다 오래 갱신이 없으면 배너가 '감시 결과 오래됨'을 띄운다
+
+
+# 수집 상태 항목의 머리(Recipe-Intake watch_codes.STATUS_PREFIX 와 같다). 이 머리로 시작하는 '확인 필요'
+# 항목만 수신 상태 응답에 싣는다 — 다른 감시 항목에는 자재 이름이 들어 있어 공개 조회로 내보내지 않는다.
+HEALTH_KIND_PREFIX = "[상태]"
+
+
+def intake_health(connection: sqlite3.Connection, *, source: str = DEFAULT_SOURCE) -> dict[str, Any]:
+    """Recipe-Intake 가 감시 목록에 실어 보낸 수집 상태(장부 멈춤·전송 실패·추출 안 된 사진 수).
+
+    표시 파일은 운영 PC 에만 있어 밖에서 볼 수 없었다. 재고 대시보드가 이 값을 수집 상태에 붙이고
+    헤르메스 감시가 읽는다. items 는 종류와 내용(건수·시각)뿐이다. 감시 목록이 하루 넘게 안 오면 stale."""
+    row = connection.execute(
+        "SELECT items_json, received_at FROM recipe_watch_latest WHERE source = ?", (source,)
+    ).fetchone()
+    if row is None:
+        return {"received": False, "stale": False, "items": []}
+    try:
+        raw = json.loads(row["items_json"] or "[]")
+    except ValueError:
+        raw = []
+    items = [
+        {"kind": str(i.get("kind") or ""), "detail": str(i.get("detail") or "")}
+        for i in raw
+        if isinstance(i, dict) and i.get("action_needed") and str(i.get("kind") or "").startswith(HEALTH_KIND_PREFIX)
+    ]
+    received = datetime.fromisoformat(str(row["received_at"]).replace("Z", "+00:00"))
+    age_h = (datetime.now(timezone.utc) - received).total_seconds() / 3600
+    return {
+        "received": True,
+        "received_at": row["received_at"],
+        "stale": age_h > WATCH_STALE_HOURS,
+        "items": items,
+    }
 
 
 def replace_watch(
