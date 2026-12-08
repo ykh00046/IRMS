@@ -1,4 +1,5 @@
-assets/
+assets/*
+!assets/fonts/
 build/irms_notice/
 build_output/
 dist/

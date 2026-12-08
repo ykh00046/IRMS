@@ -51,3 +51,24 @@ def test_concurrent_start_makes_one_server(monkeypatch):
     # 끈 뒤 바로 다시 켤 수 있다(배타 바인드가 재시작을 막지 않는다).
     assert service.start() is True
     service.stop()
+
+
+def test_brand_font_falls_back_when_files_missing(monkeypatch, tmp_path):
+    """글꼴 파일이 없거나 못 불러와도 알림은 떠야 한다 — 맑은 고딕으로 돌아간다."""
+    from tray_client.src import fonts
+
+    monkeypatch.setattr(fonts, "_fonts_dir", lambda: tmp_path)
+    assert fonts.load_brand_font(object()) == fonts.FALLBACK_FAMILY
+
+
+def test_brand_font_files_are_shipped():
+    from pathlib import Path
+
+    from tray_client.src import fonts
+
+    base = Path(__file__).resolve().parents[1] / "tray_client" / "assets" / "fonts"
+    for name in (*fonts.FONT_FILES, "Pretendard-LICENSE.txt"):
+        assert (base / name).exists(), f"{name} 이 없으면 빌드에 글꼴이 빠진다"
+    spec = (Path(__file__).resolve().parents[1] / "tray_client" / "build" / "irms_notice.spec").read_text(encoding="utf-8")
+    for name in (*fonts.FONT_FILES, "Pretendard-LICENSE.txt"):
+        assert name in spec

@@ -12,7 +12,7 @@ try:
 except ImportError:
     tk = None  # type: ignore[assignment]
 
-from . import schedule
+from . import fonts, schedule
 
 
 logger = logging.getLogger("irms_notice")
@@ -22,7 +22,7 @@ logger = logging.getLogger("irms_notice")
 # 종류마다 색(근태 파랑·점도 청록·증량 주황)과 연한 알약 배지, 색 점을 썼는데, 그 색엔
 # 뜻이 없었고 BRM 에서 온 창이라는 단서도 없었다(2026-12-08 디자인 검토).
 # 종류 구분은 글자로 한다. 증량은 안내 줄이 '책임자가 … 확인하면'이라고 적고 버튼을 한 단계 낮춘다.
-FONT = "Malgun Gothic"
+FONT = fonts.FALLBACK_FAMILY  # UI 스레드가 시작하면 Pretendard 로 바뀐다(fonts.load_brand_font)
 FS_TITLE = 13      # 창 제목
 FS_SECTION = 12    # 섹션 제목
 FS_BODY = 11       # 본문·표·버튼
@@ -477,6 +477,11 @@ class AttendanceAlertPopupManager:
             root = tk.Tk()
             root.withdraw()
             self._root = root
+            # 웹 BRM 과 같은 글꼴. 위젯을 만들기 전에 바꿔야 팝업·설정 창 모두에 적용된다.
+            global FONT
+            FONT = fonts.load_brand_font(root)
+            from . import settings_window
+            settings_window._FONT = FONT
             root.after(QUEUE_POLL_MS, self._drain_queue)
             root.mainloop()
         except tk.TclError as exc:
@@ -729,18 +734,20 @@ class AttendanceAlertPopupManager:
         footer = tk.Frame(self._body, bg=PANEL_BG)
         footer.pack(fill="x", pady=(18, 0))
         _button(footer, "닫기", self._dismiss, primary=False).pack(side="left")
-        if self._updated_at is not None:
-            tk.Label(
-                footer, text=f"{self._updated_at:%H:%M} 확인", bg=PANEL_BG, fg=TEXT_SECONDARY,
-                font=(FONT, FS_FOOT),
-            ).pack(side="left", padx=(12, 0), pady=(4, 0))
         # 끄기는 끌 수 있는 종류(근태·점도)가 창에 있을 때만, 무엇을 언제까지 끄는지 적어서.
         if any(kind in MUTABLE_KINDS for kind in order):
             until = schedule.next_shift_change(self._now())
             _button(
                 footer, f"근태·점도 알림 {until.hour}시까지 끄기", self._dismiss_today,
                 primary=False,
-            ).pack(side="right")
+            ).pack(side="left", padx=(8, 0))
+        # 확인 시각은 오른쪽 아래 모서리에 바닥글로. 종전엔 두 버튼 사이에 끼어 버튼 설명처럼
+        # 읽혔다(2026-12-08 사용자 지적).
+        if self._updated_at is not None:
+            tk.Label(
+                footer, text=f"{self._updated_at:%H:%M} 확인", bg=PANEL_BG, fg=TEXT_SECONDARY,
+                font=(FONT, FS_FOOT),
+            ).pack(side="right", anchor="s", pady=(0, 2))
 
     # ── 동작 ─────────────────────────────────────────────────────
     def _confirm_section(self, payload: PopupPayload) -> None:
