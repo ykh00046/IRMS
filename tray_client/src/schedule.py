@@ -41,6 +41,21 @@ def set_alert_hours(hours) -> tuple[int, ...]:
 
 def alert_hours() -> tuple[int, ...]:
     return _alert_hours
+# 근무 교대 시각(2교대 07시·19시). '이번 근무 동안 끄기'는 다음 교대 시각에 풀린다 —
+# 공용 PC 에서 주간 근무자가 끈 알림이 야간 근무자(21시·01시 알림)까지 꺼 버리지 않게.
+SHIFT_CHANGE_HOURS = (7, 19)
+
+
+def next_shift_change(now: _dt.datetime) -> _dt.datetime:
+    """now 이후 처음 오는 교대 시각."""
+    for hour in SHIFT_CHANGE_HOURS:
+        at = _dt.datetime.combine(now.date(), _dt.time(hour=hour))
+        if at > now:
+            return at
+    tomorrow = now.date() + _dt.timedelta(days=1)
+    return _dt.datetime.combine(tomorrow, _dt.time(hour=SHIFT_CHANGE_HOURS[0]))
+
+
 # 슬롯 시작 후 이 시간이 지나 앱이 켜지면 그 슬롯은 지난 것으로 보고 건너뛴다.
 SLOT_STALE_GRACE_MINUTES = 30
 

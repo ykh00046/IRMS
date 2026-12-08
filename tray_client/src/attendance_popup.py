@@ -14,6 +14,13 @@ except ImportError:
 
 logger = logging.getLogger("irms_notice")
 
+# 글자 크기(pt) — 현장 PC 에서 서서 읽는다. 본문·표 10, 제목 12, 배지 9 아래로 내리지 않는다.
+FONT = "Malgun Gothic"
+FS_TITLE = 12
+FS_SECTION = 11
+FS_BODY = 10
+FS_BADGE = 9
+
 POPUP_MAX_NAMES = 3
 POPUP_MAX_ROWS = 8
 POPUP_WIDTH = 980
@@ -106,6 +113,8 @@ class PopupPayload:
     accent: str = "live"
     action_key: str = "attendance"
     confirm_text: str = "확인"
+    # 창에 보이는 안내 한 줄 — 누가·무엇을 하면 이 알림이 사라지는지. summary 는 로그용.
+    guide: str = ""
 
 
 def _display_name(item: dict[str, Any]) -> str:
@@ -224,6 +233,7 @@ def build_live_popup_payload(payload: dict[str, Any]) -> PopupPayload:
         accent="live",
         action_key="attendance",
         confirm_text="근태 확인",
+        guide="근태 화면에서 처리하면 알림이 사라집니다.",
     )
 
 
@@ -318,6 +328,7 @@ def build_viscosity_popup_payload(payload: dict[str, Any]) -> PopupPayload:
         accent="viscosity",
         action_key="viscosity",
         confirm_text="점도 등록",
+        guide="점도를 등록하거나 측정 불가로 기록하세요.",
     )
 
 
@@ -338,20 +349,29 @@ def build_rescale_popup_payload(payload: dict[str, Any]) -> PopupPayload:
         lot = str(item.get("product_lot") or "").strip()
         label = f"{product} ({lot})" if lot else product or lot or "배합 기록"
         suffix = _KIND_LABEL.get(str(item.get("kind") or "rescale"), "증량 확인 필요")
-        lines.append(f"{label} {suffix}")
+        lines.append(f"{label} · {suffix}")
     remaining = max(0, count - len(lines))
     if remaining > 0:
         lines.append(f"+{remaining}건")
     if not lines:
         lines.append("미확인 항목이 없습니다.")
+    kinds = {str(item.get("kind") or "rescale") for item in items}
+    if kinds <= {"rescale"}:
+        title = "미확인 증량"
+    elif kinds <= {"manual"}:
+        title = "미확인 수기 입력"
+    else:
+        title = "미확인 증량 · 수기 입력"
     return PopupPayload(
-        title="미확인 증량 · 수기 입력",
+        title=title,
         badge_text=f"{count}건" if count else "확인",
-        summary="책임자 확인이 필요한 기록이 있습니다 — 배합 기록에서 확인하세요.",
+        summary="책임자 확인이 필요한 기록이 있습니다. 배합 기록에서 확인하세요.",
         lines=lines,
         accent="rescale",
         action_key="rescale",
         confirm_text="배합 기록 열기",
+        # 현장 작업자가 받는 알림이지만 처리는 책임자 몫이다 — 그걸 알려야 '그만'을 안 누른다.
+        guide="책임자가 배합 기록에서 확인하면 사라집니다.",
     )
 
 
@@ -378,6 +398,8 @@ class AttendanceAlertPopupManager:
         self._body = None  # 섹션을 새로 그리는 컨테이너(매 렌더마다 자식 제거 후 재구성)
         # 현재 창에 표시 중인 섹션들. kind(action_key) -> 최신 payload.
         self._sections: dict[str, PopupPayload] = {}
+        self._drag_from: tuple[int, int] | None = None
+        self._moved = False  # 작업자가 끌어 옮겼으면 다시 그려도 그 자리를 지킨다
 
     def start(self) -> None:
         if tk is None:
@@ -513,8 +535,13 @@ class AttendanceAlertPopupManager:
         height = self._window.winfo_reqheight()
         screen_width = self._window.winfo_screenwidth()
         screen_height = self._window.winfo_screenheight()
-        x = max(0, screen_width - width - POPUP_MARGIN_X)
-        y = max(0, screen_height - height - POPUP_MARGIN_Y)
+        if self._moved:
+            # 작업자가 옮긴 창 — 같은 자리에 두되 화면 밖으로 넘치지 않게만 맞춘다.
+            x = min(max(0, self._window.winfo_x()), max(0, screen_width - width))
+            y = min(max(0, self._window.winfo_y()), max(0, screen_height - height))
+        else:
+            x = max(0, screen_width - width - POPUP_MARGIN_X)
+            y = max(0, screen_height - height - POPUP_MARGIN_Y)
         self._window.geometry(f"+{x}+{y}")
         self._window.deiconify()
         self._window.lift()
@@ -532,13 +559,15 @@ class AttendanceAlertPopupManager:
         dot.pack(side="left", pady=(3, 0))
         tk.Label(
             left, text=payload.title, bg=PANEL_BG, fg=PANEL_TEXT,
-            font=("Malgun Gothic", 11, "bold"), anchor="w", justify="left",
+            font=(FONT, FS_TITLE, "bold"), anchor="w", justify="left",
         ).pack(side="left", padx=(8, 0))
         tk.Label(
             header, text=payload.badge_text, bg=accent["badge_bg"], fg=accent["badge_fg"],
-            font=("Malgun Gothic", 8, "bold"), padx=10, pady=3,
+            font=(FONT, FS_BADGE, "bold"), padx=10, pady=3,
         ).pack(side="right")
 
+        self._make_draggable(header)
+        self._render_guide(self._body, payload.guide)
         body = tk.Frame(self._body, bg=PANEL_BG)
         body.pack(fill="x", pady=(12, 0))
         if payload.table_rows:
@@ -559,9 +588,10 @@ class AttendanceAlertPopupManager:
         dot.pack(side="left", pady=(3, 0))
         tk.Label(
             left, text="현장 확인 필요", bg=PANEL_BG, fg=PANEL_TEXT,
-            font=("Malgun Gothic", 11, "bold"), anchor="w", justify="left",
+            font=(FONT, FS_TITLE, "bold"), anchor="w", justify="left",
         ).pack(side="left", padx=(8, 0))
 
+        self._make_draggable(header)
         badges = tk.Frame(header, bg=PANEL_BG)
         badges.pack(side="right")
         for kind in order:
@@ -570,7 +600,7 @@ class AttendanceAlertPopupManager:
             text = f"{KIND_LABEL.get(kind, '')} {payload.badge_text}".strip()
             tk.Label(
                 badges, text=text, bg=accent["badge_bg"], fg=accent["badge_fg"],
-                font=("Malgun Gothic", 8, "bold"), padx=10, pady=3,
+                font=(FONT, FS_BADGE, "bold"), padx=10, pady=3,
             ).pack(side="left", padx=(6, 0))
 
     def _build_section(self, payload: PopupPayload) -> None:
@@ -588,23 +618,67 @@ class AttendanceAlertPopupManager:
         dot.pack(side="left", pady=(4, 0))
         tk.Label(
             left, text=KIND_SECTION_TITLE.get(payload.action_key, payload.title),
-            bg=PANEL_BG, fg=PANEL_TEXT, font=("Malgun Gothic", 10, "bold"),
+            bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_SECTION, "bold"),
         ).pack(side="left", padx=(8, 0))
         tk.Label(
-            left, text=payload.badge_text, bg=PANEL_BG, fg=PANEL_MUTED,
-            font=("Malgun Gothic", 9),
+            left, text=payload.badge_text, bg=PANEL_BG, fg=PANEL_TEXT,
+            font=(FONT, FS_BODY),
         ).pack(side="left", padx=(6, 0))
 
         tk.Button(
             head, text=payload.confirm_text, command=lambda p=payload: self._confirm_section(p),
             bg=accent["primary_bg"], fg=accent["primary_fg"],
             activebackground=accent["primary_active"], activeforeground=accent["primary_fg"],
-            relief="flat", bd=0, padx=14, pady=6, font=("Malgun Gothic", 9, "bold"), cursor="hand2",
+            relief="flat", bd=0, padx=14, pady=6, font=(FONT, FS_BODY, "bold"), cursor="hand2",
         ).pack(side="right")
 
+        self._render_guide(section, payload.guide, top=0, bottom=8)
         if payload.table_rows:
             self._render_table(section, payload.table_rows)
         self._render_lines(section, payload.lines)
+
+    def _render_guide(self, parent: Any, text: str, top: int = 6, bottom: int = 0) -> None:
+        """안내 한 줄 — 이 알림을 누가·어떻게 없애는지. 본문색(흐린 회색 금지)."""
+        assert tk is not None
+        if not text:
+            return
+        tk.Label(
+            parent, text=text, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
+            anchor="w", justify="left", wraplength=POPUP_WIDTH - 52,
+        ).pack(fill="x", anchor="w", pady=(top, bottom))
+
+    def _make_draggable(self, widget: Any) -> None:
+        """제목줄을 끌어 창을 옮긴다 — 제목 표시줄이 없는 창이라 배합 화면의 저장 버튼
+        같은 곳을 가리면 비킬 방법이 없었다. 옮긴 위치는 다시 그릴 때까지 유지한다."""
+        def _press(event: Any) -> None:
+            self._drag_from = (event.x_root, event.y_root)
+
+        def _move(event: Any) -> None:
+            if self._window is None or self._drag_from is None:
+                return
+            dx = event.x_root - self._drag_from[0]
+            dy = event.y_root - self._drag_from[1]
+            self._drag_from = (event.x_root, event.y_root)
+            x = self._window.winfo_x() + dx
+            y = self._window.winfo_y() + dy
+            self._window.geometry(f"+{x}+{y}")
+            self._moved = True
+
+        targets = [widget]
+        stack = list(widget.winfo_children())
+        while stack:
+            child = stack.pop()
+            if isinstance(child, tk.Button):
+                continue
+            targets.append(child)
+            stack.extend(child.winfo_children())
+        for target in targets:
+            target.bind("<ButtonPress-1>", _press, add="+")
+            target.bind("<B1-Motion>", _move, add="+")
+            try:
+                target.configure(cursor="fleur")
+            except tk.TclError:
+                pass
 
     def _render_table(self, parent: Any, rows: list[dict[str, str]]) -> None:
         assert tk is not None
@@ -616,7 +690,7 @@ class AttendanceAlertPopupManager:
             ("name", "성명", 8, "center"),
             ("department", "부서", 12, "w"),
             ("date", "일자", 7, "center"),
-            ("content", "내용", 48, "w"),
+            ("content", "내용", 16, "w"),
         ]
         table = tk.Frame(parent, bg=TABLE_BORDER, highlightthickness=1, highlightbackground=TABLE_BORDER)
         table.pack(fill="x")
@@ -624,16 +698,16 @@ class AttendanceAlertPopupManager:
             table.grid_columnconfigure(index, weight=1 if key == "content" else 0)
             tk.Label(
                 table, text=label, bg=TABLE_HEADER_BG, fg=PANEL_TEXT,
-                font=("Malgun Gothic", 8, "bold"), width=width, padx=5, pady=5, anchor=anchor,
+                font=(FONT, FS_BODY, "bold"), width=width, padx=6, pady=5, anchor=anchor,
             ).grid(row=0, column=index, sticky="nsew", padx=(0, 1), pady=(0, 1))
         for row_index, row_data in enumerate(rows, start=1):
             bg = PANEL_BG if row_index % 2 else TABLE_ROW_ALT
             for column_index, (key, _label, width, anchor) in enumerate(columns):
                 tk.Label(
                     table, text=row_data.get(key, ""), bg=bg, fg=LINE_TEXT,
-                    font=("Malgun Gothic", 8), width=width, padx=5, pady=5, anchor=anchor,
+                    font=(FONT, FS_BODY), width=width, padx=5, pady=5, anchor=anchor,
                     justify="left" if anchor == "w" else "center",
-                    wraplength=380 if key == "content" else 180,
+                    wraplength=260 if key == "content" else 180,
                 ).grid(row=row_index, column=column_index, sticky="nsew", padx=(0, 1), pady=(0, 1))
 
     def _render_lines(self, parent: Any, lines: list[str]) -> None:
@@ -643,15 +717,15 @@ class AttendanceAlertPopupManager:
             row.pack(fill="x", pady=2)
             if line.startswith("+"):
                 tk.Label(
-                    row, text=line, bg=PANEL_BG, fg=PANEL_MUTED,
-                    font=("Malgun Gothic", 9, "bold"), anchor="w", justify="left",
+                    row, text=line, bg=PANEL_BG, fg=LINE_TEXT,
+                    font=(FONT, FS_BODY, "bold"), anchor="w", justify="left",
                 ).pack(fill="x", anchor="w")
                 continue
             dot = tk.Canvas(row, width=8, height=8, bg=PANEL_BG, highlightthickness=0, bd=0)
             dot.create_oval(2, 2, 6, 6, fill="#94a3b8", outline="")
             dot.pack(side="left", pady=(5, 0))
             tk.Label(
-                row, text=line, bg=PANEL_BG, fg=LINE_TEXT, font=("Malgun Gothic", 9),
+                row, text=line, bg=PANEL_BG, fg=LINE_TEXT, font=(FONT, FS_BODY),
                 anchor="w", justify="left", wraplength=POPUP_WIDTH - 52,
             ).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
@@ -667,19 +741,19 @@ class AttendanceAlertPopupManager:
                 command=lambda p=primary: self._confirm_section(p),
                 bg=accent["primary_bg"], fg=accent["primary_fg"],
                 activebackground=accent["primary_active"], activeforeground=accent["primary_fg"],
-                relief="flat", bd=0, padx=16, pady=8, font=("Malgun Gothic", 9, "bold"), cursor="hand2",
+                relief="flat", bd=0, padx=16, pady=8, font=(FONT, FS_BODY, "bold"), cursor="hand2",
             ).pack(side="left")
         tk.Button(
             buttons, text="닫기", command=self._dismiss,
             bg=BUTTON_SUBTLE_BG, fg=BUTTON_SUBTLE_FG, activebackground="#e2e8f0",
             activeforeground=BUTTON_SUBTLE_FG, relief="flat", bd=0, padx=14, pady=8,
-            font=("Malgun Gothic", 9), cursor="hand2",
+            font=(FONT, FS_BODY), cursor="hand2",
         ).pack(side="left", padx=(8, 0) if primary is not None else (0, 0))
         tk.Button(
-            buttons, text="오늘은 그만", command=self._dismiss_today,
-            bg=PANEL_BG, fg=BUTTON_MUTED_FG, activebackground=PANEL_BG,
+            buttons, text="이번 근무 동안 끄기", command=self._dismiss_today,
+            bg=PANEL_BG, fg=BUTTON_SUBTLE_FG, activebackground=PANEL_BG,
             activeforeground=BUTTON_SUBTLE_FG, relief="flat", bd=0, padx=4, pady=8,
-            font=("Malgun Gothic", 9), cursor="hand2",
+            font=(FONT, FS_BODY), cursor="hand2",
         ).pack(side="right")
 
     # ── 동작 ─────────────────────────────────────────────────────

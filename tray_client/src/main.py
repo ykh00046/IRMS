@@ -40,7 +40,9 @@ else:
 
 from . import autostart
 from . import schedule
-from .attendance_alerts import AttendanceAlertPoller, today_iso
+import datetime as _dt
+
+from .attendance_alerts import AttendanceAlertPoller
 from .attendance_popup import (
     FEEDBACK_ALERTED,
     FEEDBACK_FAILED,
@@ -99,8 +101,9 @@ def viscosity_page_url(server_url: str) -> str:
 
 
 def blend_records_page_url(server_url: str) -> str:
-    # 배합 기록(현황) — 책임자가 미확인 증량을 여기서 확인 처리한다.
-    return f"{server_url.rstrip('/')}/status"
+    # 배합 기록(현황) — 책임자가 미확인 증량을 여기서 확인 처리한다. ?unacked=1 로
+    # 미확인만 걸러 연다(전체 목록에서 찾아 헤매지 않게, status.js 딥링크).
+    return f"{server_url.rstrip('/')}/status?unacked=1"
 
 
 def home_page_url(server_url: str) -> str:
@@ -111,6 +114,10 @@ def home_page_url(server_url: str) -> str:
 def version_api_url(server_url: str) -> str:
     # 서버 생존 확인용 경량 엔드포인트(자동 새로고침이 쓰는 것과 동일).
     return f"{server_url.rstrip('/')}/api/version"
+
+
+def _now() -> _dt.datetime:
+    return _dt.datetime.now()
 
 
 def open_in_browser(url: str) -> None:
@@ -124,13 +131,14 @@ class TrayApp:
         # 알림 시각을 설정에서 스케줄로 주입 — 야간 슬롯 포함(2026-08-14).
         schedule.set_alert_hours(self.config.alert_hours)
         self._icon: pystray.Icon | None = None
-        self._alert_mute_date: str | None = None
+        # '이번 근무 동안 끄기' — 이 시각(다음 교대)까지 알림을 띄우지 않는다. None=켜짐.
+        self._alert_mute_until: _dt.datetime | None = None
         self.alert_popup = AttendanceAlertPopupManager(
             on_confirm=self._open_popup_target,
             on_dismiss_today=self._mute_alerts_for_today,
         )
         # 알림 폴러는 항상 떠 있고, 근태/점도 각각의 게이트로 on/off 된다.
-        # (config 개별 토글 + '오늘만 끄기' 뮤트 두 조건을 모두 만족해야 발송)
+        # (config 개별 토글 + '이번 근무 동안 끄기' 뮤트 두 조건을 모두 만족해야 발송)
         self.alert_poller = AttendanceAlertPoller(
             config=self.config,
             present_alert=self.alert_popup.show,
@@ -191,10 +199,14 @@ class TrayApp:
 
     # ── 알림 on/off 상태 ─────────────────────────────────────────
     def _alerts_enabled_today(self) -> bool:
-        """'오늘만 끄기' 뮤트 기준(자정 지나면 자동 재활성)."""
-        if self._alert_mute_date is None:
+        """'이번 근무 동안 끄기' 뮤트 기준 — 다음 교대 시각(07시·19시)이 지나면 다시 켜진다.
+
+        종전엔 자정까지 꺼져서, 공용 PC 에서 주간 근무자가 누른 '오늘은 그만'이
+        야간 근무자 알림(21시·01시)까지 막았다(2026-12-08 검토).
+        """
+        if self._alert_mute_until is None:
             return True
-        return self._alert_mute_date != today_iso()
+        return _now() >= self._alert_mute_until
 
     def _attendance_active(self) -> bool:
         return self.config.attendance_alerts_enabled and self._alerts_enabled_today()
@@ -226,7 +238,7 @@ class TrayApp:
             Menu.SEPARATOR,
             MenuItem(
                 lambda _item: (
-                    "현장 알림 오늘만 끄기" if self._alerts_enabled_today() else "현장 알림 다시 켜기"
+                    "현장 알림 이번 근무 동안 끄기" if self._alerts_enabled_today() else "현장 알림 다시 켜기"
                 ),
                 self._toggle_alert_mute_today,
                 enabled=lambda _item: self._any_alert_enabled(),
@@ -317,12 +329,12 @@ class TrayApp:
             self.logger.warning("server check failed: %s (%s)", url, exc)
             self._show_info_popup(
                 "서버 응답 없음",
-                "서버 응답 없음 — 주소를 확인하세요.",
+                "서버가 응답하지 않습니다. 주소를 확인하세요.",
                 [server_url],
             )
             return
         self.logger.info("server check ok: %s", url)
-        self._show_info_popup("서버 연결 확인됨", "서버 연결 확인됨.", [server_url])
+        self._show_info_popup("서버 연결 확인됨", "서버에 연결했습니다.", [server_url])
 
     def _show_info_popup(self, title: str, summary: str, lines: list[str] | None = None) -> None:
         """안내 팝업 — 팝업 매니저의 큐를 거치므로 어느 스레드에서 불러도 안전하다."""
@@ -335,15 +347,15 @@ class TrayApp:
         else:
             subprocess.Popen(["xdg-open", str(path)])
 
-    # ── 오늘만 끄기(뮤트) ────────────────────────────────────────
+    # ── 이번 근무 동안 끄기(뮤트) ────────────────────────────────
     def _mute_alerts_for_today(self) -> None:
-        self._alert_mute_date = today_iso()
-        self.logger.info("field alerts muted for %s", self._alert_mute_date)
+        self._alert_mute_until = schedule.next_shift_change(_now())
+        self.logger.info("field alerts muted until %s", self._alert_mute_until.isoformat(timespec="minutes"))
         if self._icon is not None:
             self._icon.update_menu()
 
     def _enable_alerts_today(self) -> None:
-        self._alert_mute_date = None
+        self._alert_mute_until = None
         self.logger.info("field alerts re-enabled")
         if self._icon is not None:
             self._icon.update_menu()
@@ -365,7 +377,7 @@ class TrayApp:
         if status == FEEDBACK_FAILED:
             self._show_info_popup(
                 f"{label} 확인 실패",
-                "서버에 연결하지 못했습니다 — 설정에서 서버 주소를 확인하세요.",
+                "서버에 연결하지 못했습니다. 설정에서 주소를 확인하세요.",
                 [self.config.server_url],
             )
             return

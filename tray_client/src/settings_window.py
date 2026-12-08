@@ -87,8 +87,8 @@ class SettingsWindow:
             value=", ".join(str(h) for h in (cfg.alert_hours or []))
         )
         tk.Label(
-            pad, text="알림 시각 (24시간제, 쉼표 구분 - 예: 1, 9, 13, 16, 21)",
-            bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="w",
+            pad, text="알림 시각 (24시간제, 쉼표로 구분. 예: 1, 9, 13, 16, 21)",
+            bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w",
         ).pack(fill="x", anchor="w")
         tk.Entry(pad, textvariable=self._hours_var, font=(_FONT, 10), width=36).pack(
             fill="x", anchor="w", pady=(2, 8)
@@ -100,21 +100,21 @@ class SettingsWindow:
         row = tk.Frame(pad, bg=_BG)
         row.pack(fill="x", anchor="w", pady=(0, 2))
         self._scale_status = tk.Label(
-            row, text=self._app.scale.status_line(), bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="w"
+            row, text=self._app.scale.status_line(), bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w"
         )
         self._scale_status.pack(side="left")
         tk.Button(
             row, text="다시 연결", command=self._reconnect, relief="flat", bd=0,
-            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 9), padx=10, pady=3, cursor="hand2",
+            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 10), padx=10, pady=3, cursor="hand2",
         ).pack(side="right")
 
         # ── 일반 ──
         self._section(pad, "일반")
-        tk.Label(pad, text="서버 주소", bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="w").pack(fill="x", anchor="w")
+        tk.Label(pad, text="서버 주소", bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w").pack(fill="x", anchor="w")
         tk.Entry(pad, textvariable=self._server_var, font=(_FONT, 10), width=36).pack(fill="x", anchor="w", pady=(2, 8))
         # 서버가 트레이 토큰을 요구하도록 설정된 경우에만 채운다. 비워두면 미사용(기본).
         tk.Label(
-            pad, text="트레이 토큰 (선택)", bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="w",
+            pad, text="트레이 토큰 (선택)", bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w",
         ).pack(fill="x", anchor="w")
         tk.Entry(
             pad, textvariable=self._token_var, font=(_FONT, 10), width=36, show="*",
@@ -122,7 +122,7 @@ class SettingsWindow:
         self._check(pad, "부팅 시 자동 실행", self._autostart_var)
         tk.Button(
             pad, text="로그 폴더 열기", command=self._open_logs, relief="flat", bd=0,
-            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 9), padx=10, pady=4, cursor="hand2", anchor="w",
+            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 10), padx=10, pady=4, cursor="hand2", anchor="w",
         ).pack(fill="x", anchor="w", pady=(2, 0))
 
         # ── 버튼 ──
@@ -140,7 +140,7 @@ class SettingsWindow:
 
         # 버전 표기 — 현장 문의 시 설치본 확인용(version.py 단일 소스).
         tk.Label(
-            pad, text=f"버전 {__version__}", bg=_BG, fg=_MUTED, font=(_FONT, 8), anchor="e",
+            pad, text=f"버전 {__version__}", bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="e",
         ).pack(fill="x", anchor="e", pady=(10, 0))
 
         win.update_idletasks()
@@ -154,7 +154,7 @@ class SettingsWindow:
     # ── 위젯 헬퍼 ──
     def _section(self, parent: Any, title: str) -> None:
         tk.Label(
-            parent, text=title, bg=_BG, fg=_TEXT, font=(_FONT, 10, "bold"), anchor="w",
+            parent, text=title, bg=_BG, fg=_TEXT, font=(_FONT, 11, "bold"), anchor="w",
         ).pack(fill="x", anchor="w", pady=(10, 4))
 
     def _check(self, parent: Any, label: str, var: Any) -> None:

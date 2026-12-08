@@ -566,34 +566,115 @@ class TrayNavigationTests(unittest.TestCase):
             ],
         )
 
-    def test_today_mute_reenables_after_midnight(self) -> None:
+    def test_shift_mute_reenables_at_next_shift_change(self) -> None:
+        # 주간에 끈 알림은 19시 교대에 풀린다 — 야간 근무자의 21시·01시 알림을 막지 않는다.
         app = tray_main.TrayApp.__new__(tray_main.TrayApp)
-        app._alert_mute_date = "2026-05-27"
+        app.logger = SimpleNamespace(info=lambda *a, **k: None)
+        app._icon = None
+        app._alert_mute_until = None
+        with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 9, 5)):
+            app._mute_alerts_for_today()
+        self.assertEqual(app._alert_mute_until, dt.datetime(2026, 12, 8, 19, 0))
 
-        with patch("tray_client.src.main.today_iso", return_value="2026-05-27"):
+        with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 18, 59)):
             self.assertFalse(app._alerts_enabled_today())
-
-        with patch("tray_client.src.main.today_iso", return_value="2026-05-28"):
+        with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 19, 0)):
             self.assertTrue(app._alerts_enabled_today())
+
+    def test_night_mute_lasts_until_morning_shift_change(self) -> None:
+        app = tray_main.TrayApp.__new__(tray_main.TrayApp)
+        app.logger = SimpleNamespace(info=lambda *a, **k: None)
+        app._icon = None
+        app._alert_mute_until = None
+        with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 21, 10)):
+            app._mute_alerts_for_today()
+        self.assertEqual(app._alert_mute_until, dt.datetime(2026, 12, 9, 7, 0))
 
     def test_attendance_and_viscosity_gate_independently(self) -> None:
         app = tray_main.TrayApp.__new__(tray_main.TrayApp)
-        app._alert_mute_date = None
+        app._alert_mute_until = None
         app.config = Config(attendance_alerts_enabled=True, viscosity_alerts_enabled=False)
 
-        with patch("tray_client.src.main.today_iso", return_value="2026-05-27"):
-            self.assertTrue(app._attendance_active())     # 근태만 켜짐
-            self.assertFalse(app._viscosity_active())      # 점도는 꺼짐
-            self.assertTrue(app._any_alert_enabled())
+        self.assertTrue(app._attendance_active())     # 근태만 켜짐
+        self.assertFalse(app._viscosity_active())      # 점도는 꺼짐
+        self.assertTrue(app._any_alert_enabled())
 
-    def test_today_mute_suppresses_both_alert_types(self) -> None:
+    def test_shift_mute_suppresses_all_alert_types(self) -> None:
         app = tray_main.TrayApp.__new__(tray_main.TrayApp)
         app.config = Config(attendance_alerts_enabled=True, viscosity_alerts_enabled=True)
-        app._alert_mute_date = "2026-05-27"
+        app._alert_mute_until = dt.datetime(2026, 12, 8, 19, 0)
 
-        with patch("tray_client.src.main.today_iso", return_value="2026-05-27"):
+        with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 10, 0)):
             self.assertFalse(app._attendance_active())
             self.assertFalse(app._viscosity_active())
+            self.assertFalse(app._rescale_active())
+
+    def test_rescale_confirm_opens_unacked_records_only(self) -> None:
+        self.assertEqual(
+            tray_main.blend_records_page_url("http://192.168.11.194:9000/"),
+            "http://192.168.11.194:9000/status?unacked=1",
+        )
+
+
+class RescaleRepeatTests(unittest.TestCase):
+    """같은 미확인 목록은 1시간에 한 번만 다시 띄우고, 새 기록은 바로 띄운다."""
+
+    def _poller(self, shown, clock):
+        return RescaleAlertPoller(
+            config=Config(),
+            present_alert=shown.append,
+            is_enabled_getter=lambda: True,
+            clock=lambda: clock[0],
+        )
+
+    def test_same_list_repeats_hourly_not_every_poll(self) -> None:
+        shown: list = []
+        clock = [0.0]
+        poller = self._poller(shown, clock)
+        one = {"count": 1, "items": [{"id": 7248, "product_name": "CSPB", "product_lot": "CSPB26120601", "kind": "rescale"}]}
+        with patch.object(poller, "_poll_once", return_value=one):
+            poller._poll_and_notify()
+            clock[0] = 600
+            poller._poll_and_notify()
+            clock[0] = 3000
+            poller._poll_and_notify()
+            self.assertEqual(len(shown), 1)
+            clock[0] = 3600
+            poller._poll_and_notify()
+        self.assertEqual(len(shown), 2)
+
+    def test_new_record_shows_immediately(self) -> None:
+        shown: list = []
+        clock = [0.0]
+        poller = self._poller(shown, clock)
+        one = {"count": 1, "items": [{"id": 1, "kind": "rescale"}]}
+        two = {"count": 2, "items": [{"id": 1, "kind": "rescale"}, {"id": 2, "kind": "manual"}]}
+        with patch.object(poller, "_poll_once", side_effect=[one, two]):
+            poller._poll_and_notify()
+            clock[0] = 600
+            poller._poll_and_notify()
+        self.assertEqual(len(shown), 2)
+
+    def test_manual_check_always_shows(self) -> None:
+        shown: list = []
+        clock = [0.0]
+        poller = self._poller(shown, clock)
+        one = {"count": 1, "items": [{"id": 1, "kind": "rescale"}]}
+        with patch.object(poller, "_poll_once", return_value=one):
+            poller._poll_and_notify()
+            clock[0] = 60
+            poller._poll_and_notify(force=True)
+        self.assertEqual(len(shown), 2)
+
+    def test_rescale_popup_title_and_guide_follow_kind(self) -> None:
+        from tray_client.src.attendance_popup import build_rescale_popup_payload
+
+        only = build_rescale_popup_payload({"count": 1, "items": [{"product_name": "CSPB", "product_lot": "CSPB26120601", "kind": "rescale"}]})
+        self.assertEqual(only.title, "미확인 증량")
+        self.assertIn("책임자", only.guide)
+        self.assertEqual(only.lines, ["CSPB (CSPB26120601) · 증량 확인 필요"])
+        mixed = build_rescale_popup_payload({"count": 2, "items": [{"kind": "rescale"}, {"kind": "manual"}]})
+        self.assertEqual(mixed.title, "미확인 증량 · 수기 입력")
 
 
 class ManualCheckFeedbackTests(unittest.TestCase):
