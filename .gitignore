@@ -99,3 +99,9 @@ local-data/
 uvicorn_out.log
 uvicorn_err.log
 uvicorn_pid.txt
+
+# bkit plugin state (plugin disabled 2026-12-08)
+.bkit/
+.pdca-snapshots/
+.pdca-status.json
+.bkit-memory.json
