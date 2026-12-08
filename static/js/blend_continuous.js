@@ -29,6 +29,7 @@
     appliedRescaleRowHtml,
     createIdleLogout,
     pickScaleRow, isAddModeRow, resolveAddPortion, varianceVerdict,
+    selectScaleEvents,
   } = window.IRMS.blendLib;
 
   const $ = (id) => document.getElementById(id);
@@ -112,16 +113,47 @@
   // ── 저울 에이전트(현장 PC 127.0.0.1:8787) — 배합 화면과 동일 연동 ──
   const SCALE_URL = "http://127.0.0.1:8787";
 
+  // 이 페이지에서 에이전트가 한 번이라도 응답했는가. 응답한 적이 있는 PC 는 끊기면 3초마다
+  // 다시 찾고(종전 30초 — 그동안 PRINT 가 조용히 버려졌다), 저울 없는 PC 는 30초마다만 본다.
+  let scaleAgentSeen = false;
+
+  function setScaleReady(ready) {
+    state.scaleReady = Boolean(ready);
+    updateScaleOnlyBanner();
+    updateScaleTargetIndicator();  // 저울 연결 상태 변화 → ⚖ 버튼·대상 표시 토글
+  }
+
   async function detectScale() {
+    let ready = false;
     try {
       const res = await fetch(`${SCALE_URL}/health`, { signal: AbortSignal.timeout(1200) });
       const data = await res.json();
-      state.scaleReady = Boolean(data && data.ok);
+      scaleAgentSeen = true;
+      ready = Boolean(data && data.ok);
     } catch (_e) {
-      state.scaleReady = false;
+      ready = false;
     }
-    updateScaleOnlyBanner();
-    updateScaleTargetIndicator();  // 저울 연결 상태 변화 → ⚖ 버튼·대상 표시 토글
+    setScaleReady(ready);
+  }
+
+  let scaleDetectTimer = null;
+  function scheduleScaleDetect(ms) {
+    clearTimeout(scaleDetectTimer);
+    scaleDetectTimer = setTimeout(scaleDetectLoop, ms);
+  }
+
+  function scaleDetectLoop() {
+    detectScale().finally(() => {
+      scheduleScaleDetect(state.scaleReady ? 30000 : (scaleAgentSeen ? 3000 : 10000));
+    });
+  }
+
+  // 이벤트 폴링이 끊김을 먼저 알아챘을 때 — 30초 뒤로 잡혀 있던 확인을 3초 뒤로 당긴다
+  // (브라우저 실연 2026-12-08: 당기지 않으면 다시 붙어도 최대 30초 동안 '연결 안 됨'이었다).
+  function markScaleLost() {
+    scaleAgentSeen = true;
+    setScaleReady(false);
+    scheduleScaleDetect(3000);
   }
 
   // ── 저울 전용 입력 모드(scale-only-input) ───────────────────────
@@ -694,6 +726,25 @@
 
   let scaleEventLast = 0;
   let scaleEventSynced = false;
+  let scaleEventBoot = null;  // 에이전트 시작 표식 — 바뀌면 재시작(번호가 1부터 다시)
+  let scaleFailStreak = 0;    // 연속 응답 실패 수 — 한 번 느린 건 '연결 안 됨'으로 치지 않는다
+
+  // /events 응답 하나를 커서에 반영하고 이번에 넣을 PRINT 를 돌려준다(blend_lib 공용 규칙).
+  function takeScaleEvents(data) {
+    const r = selectScaleEvents(
+      data, { last: scaleEventLast, boot: scaleEventBoot, synced: scaleEventSynced }, Date.now() / 1000);
+    scaleEventLast = r.next.last;
+    scaleEventBoot = r.next.boot;
+    scaleEventSynced = r.next.synced;
+    // 연결 상태도 이 응답으로 따라간다(0.8초마다). 종전엔 30초 /health 확인뿐이었다.
+    if (data && typeof data.ok === "boolean" && data.ok !== state.scaleReady) {
+      if (data.ok) setScaleReady(true); else markScaleLost();
+    }
+    if (r.stale > 0) {
+      notify(`저울 연결이 끊긴 사이 누른 PRINT ${r.stale}건은 넣지 않았습니다. 다시 눌러주세요.`, "warn");
+    }
+    return r.apply;
+  }
   // 차단 모달이 열려 있을 때 저울 PRINT 를 한 번 알리고, 그 뒤론 조용히(매 폴링 스팸 방지).
   let _modalPrintWarned = false;
 
@@ -730,22 +781,35 @@
         });
         if (res.ok) {
           const data = await res.json();
-          scaleEventLast = data.last_id || scaleEventLast;
+          // last_id 는 after 와 무관한 에이전트의 현재 번호라, 에이전트가 다시 시작해
+          // 번호가 작아졌어도 그대로 따르면 된다(창이 열린 사이 PRINT 는 버리는 게 이 분기의 뜻).
+          scaleEventLast = Number.isFinite(data.last_id) ? data.last_id : scaleEventLast;
+          if (data.boot) scaleEventBoot = data.boot;
         }
       } catch (_e) { /* 폴링 실패는 조용히 */ }
       return;
     }
     _modalPrintWarned = false;  // 모달이 닫혔으니 다음 열림 때 다시 안내
-    if (!state.scaleReady) { scaleEventSynced = false; return; }
+    // 연결이 안 된 동안은 받지 않는다. 다시 붙으면 그 사이 쌓인 PRINT 는 takeScaleEvents 가
+    // 받은 시각으로 가른다(최근 것만 넣고 나머지는 개수를 알린다). 종전엔 여기서 synced=false
+    // 로 두어 다시 붙은 뒤 첫 응답을 통째로 버렸다.
+    if (!state.scaleReady) return;
+    let items;
     try {
       const res = await fetch(`${SCALE_URL}/events?after=${scaleEventLast}`, {
         signal: AbortSignal.timeout(1500),
       });
       if (!res.ok) return;
-      const data = await res.json();
-      const items = data.items || [];
-      scaleEventLast = data.last_id || 0;
-      if (!scaleEventSynced) { scaleEventSynced = true; return; }
+      items = takeScaleEvents(await res.json());
+      scaleFailStreak = 0;
+    } catch (_e) {
+      // 에이전트가 두 번 연달아 응답하지 않으면(트레이 종료·저울 끄기) '연결 안 됨'으로
+      // 바꾸고 detectScale 이 3초마다 다시 찾는다.
+      scaleFailStreak += 1;
+      if (scaleFailStreak >= 2) { scaleFailStreak = 0; markScaleLost(); }
+      return;
+    }
+    try {
       if (!items.length || !state.materials.length || state.anchorBlocked) return;
       for (const ev of items) {
         const pos = activeScaleCell();
@@ -3370,8 +3434,7 @@
     const unsavedClose = $("cont-unsaved-drafts-close");
     const unsavedBox = $("cont-unsaved-drafts");
     if (unsavedClose && unsavedBox) unsavedClose.addEventListener("click", () => { unsavedBox.hidden = true; });
-    detectScale();
-    setInterval(detectScale, 30000);
+    scaleDetectLoop();
     setInterval(pollScaleEvents, 800);
     // 저울 전용 입력 모드 로드(실패 시 false 폴백). 켜져 있으면 실제량 입력칸 잠금.
     loadScaleOnlyInput();

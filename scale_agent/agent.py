@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
+import uuid
 import threading
 import time
 from collections import deque
@@ -449,6 +451,10 @@ class EventBus:
         self._lock = threading.Lock()
         self._clock = clock
         self._last: tuple[str, float, float] | None = None  # (source, value, at)
+        # 시작할 때마다 바뀌는 표식. 다시 시작하면 이벤트 번호가 1부터 다시 매겨지는데,
+        # 배합 화면은 이 표식이 바뀐 걸 보고 커서를 되돌린다(종전엔 옛 커서보다 작은
+        # 번호의 PRINT 를 못 보고 지나쳤다, 2026-12-08).
+        self.boot = uuid.uuid4().hex[:12]
 
     def push(self, frame: dict, source: str) -> bool:
         """이벤트 적재. 중복(같은 저울·같은 값·짧은 간격)으로 버려지면 False."""
@@ -465,7 +471,9 @@ class EventBus:
                     return False
             self._last = (source, float(frame.get("value") or 0.0), now)
             self._seq += 1
-            self._events.append({**frame, "id": self._seq, "source": source})
+            # at: 받은 시각(초). 배합 화면이 연결이 끊겼던 사이의 오래된 PRINT 를
+            # 늦게 넣지 않도록 거른다(같은 PC 의 시계라 비교할 수 있다).
+            self._events.append({**frame, "id": self._seq, "source": source, "at": now})
             return True
 
     def after(self, after_id: int) -> tuple[list[dict], int]:
@@ -503,6 +511,11 @@ class Scale:
         self._rx_buffer = b""
         self._rx_last = 0.0
         self._rx_total = 0  # 연결 후 수신한 총 바이트 — /health 진단(0 이면 케이블/설정 문제)
+        # 연결 시도는 한 번에 하나만. 리더의 3초 재연결과 '다시 연결'(트레이·설정 창)이
+        # 겹치면 같은 포트를 두 번 열다 한쪽이 '사용 중'으로 실패했다.
+        self._connect_lock = threading.Lock()
+        self._missing_checks = 0     # 포트가 장치 목록에서 사라진 연속 확인 횟수
+        self._last_presence_check = 0.0
         # 질의 대기자
         self._expect_q = False
         self._q_result: dict | None = None
@@ -629,6 +642,28 @@ class Scale:
         return b"".join(chunks)
 
     def connect(self) -> str | None:
+        """연결 시도를 한 번에 하나로 묶고, 닫힌(close) 저울은 포트를 쥐지 않게 한다.
+
+        종전엔 저울 끄기(close)와 리더의 재연결이 겹치면 close 뒤에 포트가 열린 채 남아,
+        다시 켜도 '포트 사용 중'으로 붙지 않았다. 앱을 껐다 켜야만 풀렸다.
+        """
+        if self._stop.is_set():
+            return None
+        with self._connect_lock:
+            if self._stop.is_set():
+                return None
+            if self._serial is not None:
+                return self.port
+            port = self._connect_unlocked()
+            if port is not None and self._stop.is_set():
+                self._drop_connection()
+                return None
+            if port is not None:
+                self._missing_checks = 0
+                self._last_presence_check = time.time()
+            return port
+
+    def _connect_unlocked(self) -> str | None:
         """설정 포트 또는 자동 탐지로 저울 연결. 성공 시 포트명.
 
         탐지(probe)는 self._serial 배정 전에 로컬 객체로 직접 읽으므로
@@ -824,22 +859,57 @@ class Scale:
         return lines
 
     def _reader_loop(self) -> None:
+        # 이 루프가 예외로 죽으면 앱을 다시 켤 때까지 저울이 영영 안 읽힌다. 어떤 예외도
+        # 루프 밖으로 내보내지 않는다(종전엔 재연결·줄 해석 쪽 예외가 그대로 스레드를 끝냈다).
         while not self._stop.is_set():
-            ser = self._serial
-            if ser is None:
-                # 끊겨 있으면 주기적으로 자동 재연결(수신 전용 저울이 나중에 켜지거나
-                # 포트를 쥔 다른 프로그램이 종료되면 스스로 붙는다). 양보 중엔 시도 안 함.
-                time.sleep(3)
-                if not self.yielding and self._serial is None:
-                    self.connect()
-                continue
             try:
-                lines = self._read_lines(ser)
-            except Exception:  # noqa: BLE001 - 케이블 분리 등
+                self._reader_step()
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{self.name}] 수신 처리 오류, 1초 뒤 계속합니다: {exc!r}"[:240])
+                time.sleep(1)
+
+    def _reader_step(self) -> None:
+        ser = self._serial
+        if ser is None:
+            # 끊겨 있으면 주기적으로 자동 재연결(수신 전용 저울이 나중에 켜지거나
+            # 포트를 쥔 다른 프로그램이 종료되면 스스로 붙는다). 양보 중엔 시도 안 함.
+            self._stop.wait(3)
+            if not self._stop.is_set() and not self.yielding and self._serial is None:
+                self.connect()
+            return
+        try:
+            lines = self._read_lines(ser)
+        except Exception as exc:  # noqa: BLE001 - 케이블 분리·절전 복귀 등
+            if self._serial is ser:  # 끄기(close)로 닫힌 게 아니면 원인을 남긴다
+                log(f"[{self.name}] {self.port} 연결 끊김({str(exc)[:100]}). 3초마다 다시 연결합니다.")
                 self._drop_connection()
-                continue
-            for line in lines:
-                self._consume_line(line)
+            return
+        for line in lines:
+            self._consume_line(line)
+        self._check_port_present()
+
+    def _check_port_present(self) -> None:
+        """USB 변환기를 뽑았다 꽂거나 절전에서 깨면, 읽기 오류 없이 낡은 연결이 남아
+        아무것도 안 들어오는 경우가 있다. 10초마다 포트가 장치 목록에 있는지 보고,
+        두 번 연속 없으면 연결을 놓아 재연결이 돌게 한다."""
+        if list_ports is None or not self.port:
+            return
+        now = time.time()
+        if now - self._last_presence_check < 10:
+            return
+        self._last_presence_check = now
+        try:
+            present = {p.device for p in list_ports.comports()}
+        except Exception:  # noqa: BLE001 - 목록을 못 읽으면 판단하지 않는다
+            return
+        if self.port in present:
+            self._missing_checks = 0
+            return
+        self._missing_checks += 1
+        if self._missing_checks >= 2:
+            log(f"[{self.name}] {self.port} 가 장치 목록에서 사라졌습니다. 연결을 놓고 다시 찾습니다.")
+            self._missing_checks = 0
+            self._drop_connection()
 
     def _consume_line(self, line: bytes) -> None:
         frame = parse_frame(line, self._protocol)
@@ -927,9 +997,12 @@ def build_handler(scales: list, bus: EventBus):
                             # 연결 후 이 포트로 실제 들어온 바이트 수. 포트는 열렸는데
                             # 0 이면 저울이 아무것도 안 보내는 것(케이블·통신 설정 문제).
                             "rx_bytes": s._rx_total,
+                            # 마지막으로 바이트가 들어온 뒤 지난 초(없으면 null).
+                            "rx_idle_s": round(time.time() - s._rx_last, 1) if s._rx_last else None,
                         }
                         for s in scales
                     ],
+                    "boot": bus.boot,
                 })
                 return
             if self.path.startswith("/weight"):
@@ -952,7 +1025,12 @@ def build_handler(scales: list, bus: EventBus):
                 except ValueError:
                     after = 0
                 items, last_id = bus.after(after)
-                self._send(200, {"last_id": last_id, "items": items})
+                # ok·boot 를 함께 실어 배합 화면이 0.8초마다 연결 상태를 따라가게 한다
+                # (종전엔 30초마다 /health 로만 확인해, 잠깐 끊긴 뒤 30초 동안 PRINT 를 버렸다).
+                self._send(200, {
+                    "last_id": last_id, "items": items,
+                    "ok": any(s.port is not None for s in scales), "boot": bus.boot,
+                })
                 return
             self._send(404, {"error": "NOT_FOUND"})
 
@@ -1095,11 +1173,22 @@ def acquire_single_instance_lock():
     return handle
 
 
-class _ExclusiveHTTPServer(ThreadingHTTPServer):
+class ExclusiveHTTPServer(ThreadingHTTPServer):
     # HTTPServer 기본값(allow_reuse_address=1)은 Windows 에서 SO_REUSEADDR 로
     # 이미 떠 있는 포트에 조용히 중복 바인드된다 — 중복 기동을 조용히 통과시키던
     # 원인. 배타 바인드로 바꿔 두 번째 기동이 OSError 로 드러나게 한다.
+    # SO_EXCLUSIVEADDRUSE 까지 걸어 뒤에 오는 SO_REUSEADDR 바인드도 막는다(실측 2026-12-08:
+    # 일반 ThreadingHTTPServer 둘이 같은 포트에 함께 떠서, 브라우저 요청이 둘 중 아무 데로 갔다).
     allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
+_ExclusiveHTTPServer = ExclusiveHTTPServer  # 종전 이름(호환)
 
 
 def main() -> None:

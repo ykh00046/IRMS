@@ -377,13 +377,22 @@ class _FakeSerial:
         pass
 
 
+def _quiet_reader(scale):
+    """리더 스레드만 끝내고 저울은 '살아 있는' 상태로 둔다 — 테스트가 connect 를 직접 부른다.
+
+    (정지 표식을 켠 채 두면 connect 는 '꺼진 저울'로 보고 포트를 열지 않는다, 2026-12-08.)
+    """
+    scale._stop.set()
+    scale._reader.join(timeout=2)
+    scale._stop.clear()
+
+
 def _make_cas_scale(monkeypatch, deny=0):
     import scale_agent.agent as agent
     fake = type("S", (), {"Serial": _FakeSerial})
     monkeypatch.setattr(agent, "serial", fake)
     scale = Scale({"protocol": "cas", "port": "COM3", "name": "카스"}, EventBus(), set())
-    # 리더 스레드가 connect 를 중복 호출하지 않도록 즉시 정지(첫 sleep(3) 중에 멈춘다).
-    scale._stop.set()
+    _quiet_reader(scale)
     _FakeSerial.opens = []          # 정지 후 카운터 리셋(생성 시 리더의 잔여 호출 배제)
     _FakeSerial.deny_remaining = deny
     return scale
@@ -559,3 +568,110 @@ def test_single_instance_lock_blocks_second_acquire():
         assert scale_agent_module.acquire_single_instance_lock() is None
     finally:
         ctypes.windll.kernel32.CloseHandle(first)
+
+
+
+# ── "간혹 안 된다, 껐다 켜면 된다" 검토(2026-12-08) ─────────────────
+def test_connect_after_close_does_not_hold_port(monkeypatch):
+    """끄기(close) 뒤 끝난 연결 시도가 포트를 쥔 채 남으면, 다시 켜도 '사용 중'으로 못 붙었다."""
+    scale = _make_cas_scale(monkeypatch)
+    scale.close()
+    assert scale.connect() is None
+    assert scale._serial is None
+    assert _FakeSerial.opens == []
+
+
+def test_connect_is_serialized_and_idempotent(monkeypatch):
+    """이미 붙어 있으면 다시 열지 않는다(리더 재연결과 '다시 연결'이 겹쳐도 한 번만 연다)."""
+    scale = _make_cas_scale(monkeypatch)
+    assert scale.connect() == "COM3"
+    assert scale.connect() == "COM3"
+    assert len(_FakeSerial.opens) == 1
+
+
+def test_reader_loop_survives_unexpected_error(monkeypatch):
+    """리더 루프 안의 예외가 스레드를 끝내면 앱을 다시 켤 때까지 저울이 죽는다."""
+    import scale_agent.agent as agent
+    calls = []
+
+    def boom(self):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("unexpected")
+        self._stop.set()
+
+    monkeypatch.setattr(agent.Scale, "_reader_step", boom)
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    scale = Scale({"protocol": "cas", "port": "COM3", "name": "카스"}, EventBus(), set())
+    scale._reader.join(timeout=2)
+    assert len(calls) == 2, "첫 예외 뒤에도 루프가 계속 돌아야 한다"
+
+
+def test_port_missing_twice_drops_connection(monkeypatch):
+    """USB 변환기를 뽑았다 꽂아 낡은 연결만 남으면 읽기 오류 없이 영영 조용했다."""
+    import scale_agent.agent as agent
+    scale = _make_cas_scale(monkeypatch)
+    assert scale.connect() == "COM3"
+    monkeypatch.setattr(agent, "list_ports", type("L", (), {"comports": staticmethod(lambda: [])}))
+    scale._last_presence_check = 0
+    scale._check_port_present()
+    assert scale.port == "COM3", "한 번 없다고 바로 놓지 않는다(목록 일시 누락 대비)"
+    scale._last_presence_check = 0
+    scale._check_port_present()
+    assert scale.port is None and scale._serial is None
+
+
+def test_port_present_keeps_connection(monkeypatch):
+    import scale_agent.agent as agent
+    scale = _make_cas_scale(monkeypatch)
+    scale.connect()
+    dev = type("P", (), {"device": "COM3"})()
+    monkeypatch.setattr(agent, "list_ports", type("L", (), {"comports": staticmethod(lambda: [dev])}))
+    for _ in range(3):
+        scale._last_presence_check = 0
+        scale._check_port_present()
+    assert scale.port == "COM3"
+
+
+def test_events_carry_time_boot_and_status():
+    """배합 화면이 재시작(boot)·오래된 PRINT(at)·연결 상태(ok)를 /events 하나로 안다."""
+    import io as _io
+    from scale_agent.agent import build_handler
+
+    bus = EventBus(clock=lambda: 1000.0)
+    bus.push({"stable": True, "value": 12.5, "unit": "g"}, "cas")
+    other = EventBus()
+    assert bus.boot and other.boot and bus.boot != other.boot
+    scale = type("S", (), {"port": "COM3", "name": "cas", "yielding": False, "_rx_total": 3, "_rx_last": 0.0})()
+    handler_cls = build_handler([scale], bus)
+    sent = {}
+
+    class H(handler_cls):
+        def __init__(self, path):
+            self.path = path
+
+        def _send(self, status, payload):
+            sent["status"], sent["payload"] = status, payload
+
+    H("/events?after=0").do_GET()
+    payload = sent["payload"]
+    assert payload["ok"] is True and payload["boot"] == bus.boot
+    assert payload["items"][0]["at"] == 1000.0
+    H("/health").do_GET()
+    assert sent["payload"]["boot"] == bus.boot
+
+
+def test_exclusive_server_refuses_second_listener():
+    """같은 포트에 서버 둘이 뜨면 브라우저가 둘 중 아무 데로 붙어 '될 때도 안 될 때도' 있다."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from scale_agent.agent import ExclusiveHTTPServer
+
+    first = ExclusiveHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    try:
+        port = first.server_address[1]
+        with pytest.raises(OSError):
+            ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+        with pytest.raises(OSError):
+            ExclusiveHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+    finally:
+        first.server_close()

@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 import sys
 import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 # scale_agent 는 저장소 루트의 형제 패키지다. 개발 실행(tray_client/run.py) 시
@@ -26,6 +25,7 @@ if str(_REPO_ROOT) not in sys.path:
 try:
     from scale_agent.agent import (
         EventBus,
+        ExclusiveHTTPServer,
         Scale,
         build_handler,
         load_config as load_scale_config,
@@ -35,17 +35,24 @@ try:
 
     _SCALE_IMPORT_ERROR: Exception | None = None
 except Exception as exc:  # noqa: BLE001 - pyserial 미설치 등은 서비스 비활성으로 처리
-    EventBus = Scale = build_handler = load_scale_config = scale_entries = None  # type: ignore
+    EventBus = ExclusiveHTTPServer = Scale = build_handler = load_scale_config = scale_entries = None  # type: ignore
     log_applied_config = None  # type: ignore
     _SCALE_IMPORT_ERROR = exc
 
 
 class ScaleService:
-    """로컬 저울 HTTP 브릿지의 생명주기 관리(start/stop, 스레드 안전 아님 — 트레이 UI 스레드에서 호출)."""
+    """로컬 저울 HTTP 브릿지의 생명주기 관리.
+
+    start/stop 은 잠금으로 한 번에 하나씩 돈다. 종전엔 설정 창 저장마다 스레드를 띄워
+    start/stop 을 불렀는데 잠금이 없어, 저장을 빠르게 두 번 하면 HTTP 서버와 저울 묶음이
+    두 벌 떴다(포트 8787 에 서버 둘, COM 포트는 한쪽만 잡음 → 브라우저가 어느 쪽에
+    붙느냐에 따라 될 때도 안 될 때도 있었다).
+    """
 
     def __init__(self, logger: logging.Logger) -> None:
         self._logger = logger
-        self._server: ThreadingHTTPServer | None = None
+        self._lifecycle = threading.RLock()
+        self._server: "ExclusiveHTTPServer | None" = None
         self._thread: threading.Thread | None = None
         self._scales: list = []
 
@@ -83,6 +90,10 @@ class ScaleService:
         threading.Thread(target=_all, name="scale-reconnect", daemon=True).start()
 
     def start(self) -> bool:
+        with self._lifecycle:
+            return self._start_locked()
+
+    def _start_locked(self) -> bool:
         if self.running:
             return True
         if not self.available:
@@ -103,9 +114,17 @@ class ScaleService:
                     "scale %s %s", s.name, f"connected: {port}" if port else "not found (retry on demand)"
                 )
             http_port = int(config.get("http_port") or 8787)
-            self._server = ThreadingHTTPServer(
-                ("127.0.0.1", http_port), build_handler(self._scales, bus)
-            )
+            try:
+                self._server = ExclusiveHTTPServer(
+                    ("127.0.0.1", http_port), build_handler(self._scales, bus)
+                )
+            except OSError as exc:
+                # 다른 프로그램(구 IRMS-Scale 단독 실행본 등)이 포트를 쥐고 있다. 함께 뜨면
+                # 브라우저가 어느 쪽에 붙을지 모르므로 여기서 멈추고 이유를 남긴다.
+                self._logger.warning(
+                    "scale HTTP port %d is held by another program (old IRMS-Scale?): %s", http_port, exc
+                )
+                raise
             self._thread = threading.Thread(
                 target=self._server.serve_forever, name="scale-http", daemon=True
             )
@@ -116,10 +135,14 @@ class ScaleService:
             return True
         except Exception as exc:  # noqa: BLE001 - 포트 점유 등은 조용히 실패, 앱은 계속
             self._logger.warning("scale service start failed: %s", exc)
-            self.stop()
+            self._stop_locked()
             return False
 
     def stop(self) -> None:
+        with self._lifecycle:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         if self._server is not None:
             try:
                 self._server.shutdown()

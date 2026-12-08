@@ -1,0 +1,53 @@
+"""현장 도우미 저울 서비스 수명 — 설정 저장을 빠르게 거듭해도 서버·저울이 한 벌만 뜬다(2026-12-08).
+
+종전엔 start/stop 에 잠금이 없어 저장마다 띄운 스레드가 겹치면 HTTP 서버 둘(같은 8787,
+SO_REUSEADDR 로 함께 바인드)과 저울 묶음 둘이 떴다. 브라우저가 어느 서버에 붙느냐에 따라
+PRINT 가 들어오기도 안 들어오기도 했고, 트레이를 껐다 켜야 풀렸다.
+"""
+
+from __future__ import annotations
+
+import logging
+import socket
+import threading
+
+from tray_client.src import scale_service as svc
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_concurrent_start_makes_one_server(monkeypatch):
+    port = _free_port()  # 8787 은 이 PC 의 실제 트레이가 쓸 수 있어 피한다
+    monkeypatch.setattr(svc, "load_scale_config", lambda: {"http_port": port})
+    monkeypatch.setattr(svc, "scale_entries", lambda config: [])
+    monkeypatch.setattr(svc, "log_applied_config", lambda entries: None)
+    service = svc.ScaleService(logging.getLogger("test"))
+    results: list[bool] = []
+    barrier = threading.Barrier(4)
+
+    def go() -> None:
+        barrier.wait()
+        results.append(service.start())
+
+    threads = [threading.Thread(target=go) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    try:
+        assert results == [True, True, True, True]
+        assert service.running
+        # 같은 포트에 또 하나를 띄울 수 없어야 한다(배타 바인드).
+        other = svc.ScaleService(logging.getLogger("test2"))
+        assert other.start() is False
+        assert not other.running
+    finally:
+        service.stop()
+    assert not service.running
+    # 끈 뒤 바로 다시 켤 수 있다(배타 바인드가 재시작을 막지 않는다).
+    assert service.start() is True
+    service.stop()

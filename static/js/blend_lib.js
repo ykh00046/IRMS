@@ -18,7 +18,8 @@
  *   option, stepRowsHtml, lotFallbackText,
  *   findAnchorIndex, computeAnchorTheory, theoryFromWeights,
  *   BATCH_LIMIT_G, requiredTotalForRow, rescalePlan, exceedsBatchLimit,
- *   IDLE_LOGOUT_MINUTES, createIdleLogout
+ *   IDLE_LOGOUT_MINUTES, createIdleLogout,
+ *   SCALE_EVENT_FRESH_S, selectScaleEvents   // 저울 PRINT 이벤트 고르기(2026-12-08)
  *
  * variance* 헬퍼는 레시피별 허용 편차(toleranceG) 를 인자로 받는다. 미지정 시
  * 기본값 TOLERANCE_G(0.05) 로 폴백 — 레시피 편차가 없는 기존 동작 보존.
@@ -745,7 +746,40 @@
     return String(value || "").trim().replace(/^['’‘"]+|['’‘"]+$/g, "").trim();
   }
 
+  // ── 저울 PRINT 이벤트 고르기(배합·다중 계량 공용, 순수 함수) ─────────────
+  // data: 에이전트 /events 응답. cur: {last, boot, synced}. nowS: 지금(초).
+  // 돌려줌: {apply, stale, next, refetch}
+  //  - 에이전트가 다시 시작됐으면(boot 바뀜, 구버전은 번호가 커서보다 작아짐) 커서를 0으로
+  //    돌리고 다시 받는다(refetch). 종전엔 커서가 옛 번호에 머물러 재시작 직후 PRINT 를 못 봤다.
+  //  - synced=false(페이지 처음·창 차단 해제 직후)면 쌓여 있던 것은 넣지 않고 맞추기만 한다.
+  //  - 받은 시각(at)이 SCALE_EVENT_FRESH_S 초보다 오래된 PRINT 는 넣지 않고 stale 로 센다.
+  //    연결이 끊겼던 사이 눌린 값을 한참 뒤 엉뚱한 칸에 넣지 않게(화면이 개수를 알린다).
+  const SCALE_EVENT_FRESH_S = 15;
+
+  function selectScaleEvents(data, cur, nowS) {
+    const items = Array.isArray(data && data.items) ? data.items : [];
+    const lastId = Number(data && data.last_id) || 0;
+    const boot = (data && data.boot) || null;
+    const restarted = boot ? Boolean(cur.boot) && boot !== cur.boot : lastId < (cur.last || 0);
+    if (restarted) {
+      // 새 boot 를 알면 재시작 뒤 눌린 PRINT 는 at 로 걸러 넣는다. 구버전(boot 없음)은 at 도
+      // 없으니 안전하게 다음 응답을 버린다.
+      return { apply: [], stale: 0, next: { last: 0, boot, synced: boot ? cur.synced : false }, refetch: true };
+    }
+    const next = { last: lastId, boot: boot || cur.boot || null, synced: true };
+    if (!cur.synced) return { apply: [], stale: 0, next, refetch: false };
+    const apply = [];
+    let stale = 0;
+    for (const ev of items) {
+      if (ev && typeof ev.at === "number" && nowS - ev.at > SCALE_EVENT_FRESH_S) stale += 1;
+      else apply.push(ev);
+    }
+    return { apply, stale, next, refetch: false };
+  }
+
   IRMS.blendLib = {
+    SCALE_EVENT_FRESH_S,
+    selectScaleEvents,
     esc,
     cleanLot,
     TOLERANCE_G,
