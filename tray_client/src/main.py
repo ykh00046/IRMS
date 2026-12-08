@@ -215,14 +215,13 @@ class TrayApp:
         return self.config.viscosity_alerts_enabled and self._alerts_enabled_today()
 
     def _rescale_active(self) -> bool:
-        return self.config.rescale_alerts_enabled and self._alerts_enabled_today()
+        # 증량 미확인은 '근무 동안 끄기'로 꺼지지 않는다 — 책임자가 확인할 때까지 남는
+        # 일이라, 작업자가 근태 알림을 끄면서 함께 지우면 안 된다(2026-12-08 결정).
+        return self.config.rescale_alerts_enabled
 
     def _any_alert_enabled(self) -> bool:
-        return (
-            self.config.attendance_alerts_enabled
-            or self.config.viscosity_alerts_enabled
-            or self.config.rescale_alerts_enabled
-        )
+        # '근무 동안 끄기'의 대상(근태·점도)이 하나라도 켜져 있어야 메뉴가 의미 있다.
+        return self.config.attendance_alerts_enabled or self.config.viscosity_alerts_enabled
 
     def _save_config(self) -> None:
         try:
@@ -238,7 +237,9 @@ class TrayApp:
             Menu.SEPARATOR,
             MenuItem(
                 lambda _item: (
-                    "현장 알림 이번 근무 동안 끄기" if self._alerts_enabled_today() else "현장 알림 다시 켜기"
+                    f"근태·점도 알림 {schedule.next_shift_change(_now()).hour}시까지 끄기"
+                    if self._alerts_enabled_today()
+                    else "근태·점도 알림 다시 켜기"
                 ),
                 self._toggle_alert_mute_today,
                 enabled=lambda _item: self._any_alert_enabled(),

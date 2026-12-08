@@ -20,10 +20,12 @@ from .version import __version__
 
 logger = logging.getLogger("irms_notice")
 
+# 웹 BRM DESIGN.md 토큰과 같은 값(남색 한 가지가 '누를 것').
 _BG = "#ffffff"
-_TEXT = "#0f172a"
-_MUTED = "#64748b"
-_ACCENT = "#2563eb"
+_TEXT = "#15233f"           # --text-primary
+_MUTED = "#56627b"          # --text-secondary (버전 바닥글 전용)
+_ACCENT = "#1b4079"         # --brand
+_ACCENT_STRONG = "#143160"  # --brand-strong
 _FONT = "Malgun Gothic"
 
 
@@ -65,8 +67,9 @@ class SettingsWindow:
         win.protocol("WM_DELETE_WINDOW", self._close)
         self._win = win
 
-        pad = tk.Frame(win, bg=_BG, padx=18, pady=16)
+        pad = tk.Frame(win, bg=_BG, padx=24, pady=20)
         pad.pack(fill="both", expand=True)
+        pad.grid_columnconfigure(1, weight=1)
 
         self._att_var = tk.BooleanVar(value=bool(cfg.attendance_alerts_enabled))
         self._vis_var = tk.BooleanVar(value=bool(cfg.viscosity_alerts_enabled))
@@ -75,73 +78,49 @@ class SettingsWindow:
         self._autostart_var = tk.BooleanVar(value=autostart.is_enabled())
         self._server_var = tk.StringVar(value=str(cfg.server_url or ""))
         self._token_var = tk.StringVar(value=str(getattr(cfg, "tray_api_token", "") or ""))
-
-        # ── 알림 ──
-        self._section(pad, "알림")
-        self._check(pad, "근태 알림 받기", self._att_var)
-        self._check(pad, "점도 알림 받기", self._vis_var)
-        self._check(pad, "증량 확인 알림 받기", self._rescale_var)
         # 알림 시각 — 쉼표로 구분한 24시간제 시(時). 야간 근무 대응(2026-08-14).
         # 잘못 입력하면 저장 시 유효값만 남긴다(전부 무효면 기존 값 유지).
         self._hours_var = tk.StringVar(
             value=", ".join(str(h) for h in (cfg.alert_hours or []))
         )
-        tk.Label(
-            pad, text="알림 시각 (24시간제, 쉼표로 구분. 예: 1, 9, 13, 16, 21)",
-            bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w",
-        ).pack(fill="x", anchor="w")
-        tk.Entry(pad, textvariable=self._hours_var, font=(_FONT, 10), width=36).pack(
-            fill="x", anchor="w", pady=(2, 8)
-        )
 
-        # ── 저울 연동 ──
-        self._section(pad, "저울 연동")
-        self._check(pad, "저울 연동 사용 (저울 있는 PC에서만)", self._scale_var)
-        row = tk.Frame(pad, bg=_BG)
-        row.pack(fill="x", anchor="w", pady=(0, 2))
+        # 라벨 | 입력 두 칸(2026-12-08). 종전엔 입력칸이 창 끝까지 닿고 입력 예시가
+        # 라벨 괄호 안에 끼어 있었다.
+        row = self._section(pad, 0, "알림")
+        row = self._check(pad, row, "근태 알림 받기", self._att_var)
+        row = self._check(pad, row, "점도 알림 받기", self._vis_var)
+        row = self._check(pad, row, "증량 확인 알림 받기", self._rescale_var)
+        row = self._field(pad, row, "알림 시각", self._hours_var, hint="24시간제, 쉼표로 구분. 예: 1, 9, 13, 16, 21")
+
+        row = self._section(pad, row, "저울 연동")
+        row = self._check(pad, row, "저울 연동 사용 (저울 있는 PC에서만)", self._scale_var)
         self._scale_status = tk.Label(
-            row, text=self._app.scale.status_line(), bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w"
+            pad, text=self._app.scale.status_line(), bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w"
         )
-        self._scale_status.pack(side="left")
-        tk.Button(
-            row, text="다시 연결", command=self._reconnect, relief="flat", bd=0,
-            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 10), padx=10, pady=3, cursor="hand2",
-        ).pack(side="right")
+        self._scale_status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self._button(pad, "다시 연결", self._reconnect).grid(row=row, column=2, sticky="e", pady=(2, 0))
+        row += 1
 
-        # ── 일반 ──
-        self._section(pad, "일반")
-        tk.Label(pad, text="서버 주소", bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w").pack(fill="x", anchor="w")
-        tk.Entry(pad, textvariable=self._server_var, font=(_FONT, 10), width=36).pack(fill="x", anchor="w", pady=(2, 8))
+        row = self._section(pad, row, "일반")
+        row = self._field(pad, row, "서버 주소", self._server_var)
         # 서버가 트레이 토큰을 요구하도록 설정된 경우에만 채운다. 비워두면 미사용(기본).
-        tk.Label(
-            pad, text="트레이 토큰 (선택)", bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w",
-        ).pack(fill="x", anchor="w")
-        tk.Entry(
-            pad, textvariable=self._token_var, font=(_FONT, 10), width=36, show="*",
-        ).pack(fill="x", anchor="w", pady=(2, 8))
-        self._check(pad, "부팅 시 자동 실행", self._autostart_var)
-        tk.Button(
-            pad, text="로그 폴더 열기", command=self._open_logs, relief="flat", bd=0,
-            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 10), padx=10, pady=4, cursor="hand2", anchor="w",
-        ).pack(fill="x", anchor="w", pady=(2, 0))
+        row = self._field(pad, row, "트레이 토큰", self._token_var, hint="서버가 요구할 때만 넣습니다.", show="*")
+        row = self._check(pad, row, "부팅 시 자동 실행", self._autostart_var)
+        self._button(pad, "로그 폴더 열기", self._open_logs).grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        row += 1
 
-        # ── 버튼 ──
         buttons = tk.Frame(pad, bg=_BG)
-        buttons.pack(fill="x", pady=(16, 0))
+        buttons.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(22, 0))
         tk.Button(
             buttons, text="저장", command=self._save, relief="flat", bd=0,
-            bg=_ACCENT, fg="#ffffff", activebackground="#1d4ed8", activeforeground="#ffffff",
-            font=(_FONT, 10, "bold"), padx=18, pady=7, cursor="hand2",
+            bg=_ACCENT, fg="#ffffff", activebackground=_ACCENT_STRONG, activeforeground="#ffffff",
+            font=(_FONT, 10, "bold"), padx=20, pady=7, cursor="hand2",
         ).pack(side="left")
-        tk.Button(
-            buttons, text="닫기", command=self._close, relief="flat", bd=0,
-            bg="#f1f5f9", fg=_TEXT, font=(_FONT, 10), padx=14, pady=7, cursor="hand2",
-        ).pack(side="left", padx=(8, 0))
-
-        # 버전 표기 — 현장 문의 시 설치본 확인용(version.py 단일 소스).
+        self._button(buttons, "닫기", self._close).pack(side="left", padx=(8, 0))
+        # 버전 표기 — 현장 문의 시 설치본 확인용(version.py 단일 소스). 바닥글이라 흐린 색.
         tk.Label(
-            pad, text=f"버전 {__version__}", bg=_BG, fg=_MUTED, font=(_FONT, 9), anchor="e",
-        ).pack(fill="x", anchor="e", pady=(10, 0))
+            buttons, text=f"버전 {__version__}", bg=_BG, fg=_MUTED, font=(_FONT, 9),
+        ).pack(side="right")
 
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -151,17 +130,45 @@ class SettingsWindow:
         win.lift()
         win.focus_force()
 
-    # ── 위젯 헬퍼 ──
-    def _section(self, parent: Any, title: str) -> None:
+    # ── 위젯 헬퍼 ── (각자 다음 줄 번호를 돌려준다)
+    def _section(self, parent: Any, row: int, title: str) -> int:
         tk.Label(
-            parent, text=title, bg=_BG, fg=_TEXT, font=(_FONT, 11, "bold"), anchor="w",
-        ).pack(fill="x", anchor="w", pady=(10, 4))
+            parent, text=title, bg=_BG, fg=_TEXT, font=(_FONT, 12, "bold"), anchor="w",
+        ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(0 if row == 0 else 18, 6))
+        return row + 1
 
-    def _check(self, parent: Any, label: str, var: Any) -> None:
+    def _check(self, parent: Any, row: int, label: str, var: Any) -> int:
         tk.Checkbutton(
             parent, text=label, variable=var, bg=_BG, fg=_TEXT, font=(_FONT, 10),
             activebackground=_BG, anchor="w", padx=0, selectcolor="#ffffff",
-        ).pack(fill="x", anchor="w")
+        ).grid(row=row, column=0, columnspan=3, sticky="w")
+        return row + 1
+
+    def _field(self, parent: Any, row: int, label: str, var: Any, *, hint: str = "", show: str = "") -> int:
+        tk.Label(parent, text=label, bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w").grid(
+            row=row, column=0, sticky="w", padx=(0, 16), pady=(6, 0)
+        )
+        tk.Entry(
+            parent, textvariable=var, font=(_FONT, 10), width=30, show=show,
+            relief="flat", bd=0, highlightthickness=1,
+            highlightbackground="#d6dce7", highlightcolor="#1b4079",
+        ).grid(row=row, column=1, columnspan=2, sticky="ew", pady=(6, 0), ipady=3)
+        if hint:
+            tk.Label(parent, text=hint, bg=_BG, fg=_TEXT, font=(_FONT, 9), anchor="w").grid(
+                row=row + 1, column=1, columnspan=2, sticky="w", pady=(2, 0)
+            )
+            return row + 2
+        return row + 1
+
+    def _button(self, parent: Any, text: str, command: Any) -> Any:
+        # 연한 테두리 1px — Tk 의 relief="solid" 는 검은 굵은 선이 된다.
+        frame = tk.Frame(parent, bg="#d6dce7", padx=1, pady=1)
+        tk.Button(
+            frame, text=text, command=command, relief="flat", bd=0, highlightthickness=0,
+            bg=_BG, fg=_TEXT, activebackground="#eef2f8", activeforeground=_TEXT,
+            font=(_FONT, 10), padx=12, pady=4, cursor="hand2",
+        ).pack()
+        return frame
 
     # ── 동작 ──
     def _reconnect(self) -> None:

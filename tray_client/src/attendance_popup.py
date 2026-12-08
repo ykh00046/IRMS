@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import queue
 import threading
@@ -11,80 +12,46 @@ try:
 except ImportError:
     tk = None  # type: ignore[assignment]
 
+from . import schedule
+
 
 logger = logging.getLogger("irms_notice")
 
-# 글자 크기(pt) — 현장 PC 에서 서서 읽는다. 본문·표 10, 제목 12, 배지 9 아래로 내리지 않는다.
+# ── 모양 ──────────────────────────────────────────────────────────────
+# 색은 웹 BRM 의 DESIGN.md 토큰에서 가져온다(남색 한 가지가 '누를 것'). 종전 팝업은
+# 종류마다 색(근태 파랑·점도 청록·증량 주황)과 연한 알약 배지, 색 점을 썼는데, 그 색엔
+# 뜻이 없었고 BRM 에서 온 창이라는 단서도 없었다(2026-12-08 디자인 검토).
+# 종류 구분은 글자로 한다. 증량은 안내 줄이 '책임자가 … 확인하면'이라고 적고 버튼을 한 단계 낮춘다.
 FONT = "Malgun Gothic"
-FS_TITLE = 12
-FS_SECTION = 11
-FS_BODY = 10
-FS_BADGE = 9
+FS_TITLE = 13      # 창 제목
+FS_SECTION = 12    # 섹션 제목
+FS_BODY = 11       # 본문·표·버튼
+FS_FOOT = 9        # 바닥글(확인 시각)만
 
 POPUP_MAX_NAMES = 3
 POPUP_MAX_ROWS = 8
-POPUP_WIDTH = 980
+POPUP_MAX_LOTS = 5
+POPUP_WIDTH = 560
 POPUP_MARGIN_X = 24
 POPUP_MARGIN_Y = 24
 QUEUE_POLL_MS = 100
 
 PANEL_BG = "#ffffff"
-PANEL_BORDER = "#d7dee8"
-PANEL_TEXT = "#0f172a"
-PANEL_MUTED = "#64748b"
-LINE_TEXT = "#111827"
-TABLE_HEADER_BG = "#e8edf5"
-TABLE_BORDER = "#cbd5e1"
-TABLE_ROW_ALT = "#f8fafc"
-HAIR = "#eef2f7"
-BUTTON_SUBTLE_BG = "#f8fafc"
-BUTTON_SUBTLE_FG = "#334155"
-BUTTON_MUTED_FG = "#64748b"
+PANEL_TEXT = "#15233f"        # --text-primary
+TEXT_SECONDARY = "#56627b"    # --text-secondary (바닥글 전용)
+BORDER_STRONG = "#d6dce7"     # --border-strong
+BORDER_SUBTLE = "#e7ebf2"     # --border-subtle
+TABLE_HEADER_BG = "#eef2f8"   # --bg-surface-300
+TABLE_ROW_ALT = "#f1f4f9"     # --bg-page
+BRAND = "#1b4079"             # --brand
+BRAND_STRONG = "#143160"      # --brand-strong
+SECONDARY_HOVER = "#eef2f8"
 
-ACCENT_TOKENS = {
-    "live": {
-        "dot": "#2563eb",
-        "badge_bg": "#dbeafe",
-        "badge_fg": "#1d4ed8",
-        "primary_bg": "#2563eb",
-        "primary_fg": "#ffffff",
-        "primary_active": "#1d4ed8",
-    },
-    "test": {
-        "dot": "#475569",
-        "badge_bg": "#e2e8f0",
-        "badge_fg": "#334155",
-        "primary_bg": "#334155",
-        "primary_fg": "#ffffff",
-        "primary_active": "#1f2937",
-    },
-    "viscosity": {
-        "dot": "#0f766e",
-        "badge_bg": "#ccfbf1",
-        "badge_fg": "#0f766e",
-        "primary_bg": "#0f766e",
-        "primary_fg": "#ffffff",
-        "primary_active": "#115e59",
-    },
-    "rescale": {
-        "dot": "#ea580c",
-        "badge_bg": "#ffedd5",
-        "badge_fg": "#c2410c",
-        "primary_bg": "#ea580c",
-        "primary_fg": "#ffffff",
-        "primary_active": "#c2410c",
-    },
-}
-
-# 알림 종류(action_key) → 섹션 라벨 / 표시 순서. 근태·점도·증량이 같이 오면 한 창에 이 순서로 쌓는다.
-KIND_LABEL = {"attendance": "근태", "viscosity": "점도", "rescale": "증량", "info": "안내"}
-KIND_ORDER = ("attendance", "viscosity", "rescale", "info")
-KIND_SECTION_TITLE = {
-    "attendance": "근태 확인",
-    "viscosity": "점도 입력",
-    "rescale": "증량 확인",
-    "info": "안내",
-}
+# 알림 종류. 여러 종류가 함께 오면 한 창에 이 순서로 쌓는다 — 증량(책임자 처리)이 맨 위.
+KIND_ORDER = ("rescale", "viscosity", "attendance", "info")
+# '이번 근무 동안 끄기'가 끄는 종류. 증량은 책임자가 확인할 때까지 끌 수 없다 —
+# 작업자가 근태 알림이 귀찮아 누른 끄기가 책임자 몫까지 지우지 않게(2026-12-08 결정).
+MUTABLE_KINDS = ("attendance", "viscosity")
 
 # 수동 '바로 확인'(trigger_once) 결과 코드 — 폴러가 콜백으로 돌려주고, 트레이가
 # 안내 팝업 여부를 결정한다. 자동(슬롯/주기) 폴링은 콜백이 없어 영향이 없다.
@@ -221,18 +188,17 @@ def build_live_popup_payload(payload: dict[str, Any]) -> PopupPayload:
     overflow = max(0, row_total - POPUP_MAX_ROWS)
     lines: list[str] = []
     if overflow > 0:
-        lines.append(f"+{overflow}건 추가")
+        lines.append(f"외 {overflow}건")
     elif not table_rows:
         lines = _privacy_safe_lines(items, total)
     return PopupPayload(
-        title="근태 확인 필요",
-        badge_text=f"{row_total}건" if row_total else "확인",
+        title="근태 미처리",
+        badge_text=f"{row_total}건" if row_total else "",
         summary="이번 달 미처리 근태 특이사항을 확인해주세요. 상세 사유는 근태 화면에서 확인하세요.",
         lines=lines,
         table_rows=table_rows[:POPUP_MAX_ROWS],
-        accent="live",
         action_key="attendance",
-        confirm_text="근태 확인",
+        confirm_text="근태 화면 열기",
         guide="근태 화면에서 처리하면 알림이 사라집니다.",
     )
 
@@ -240,13 +206,13 @@ def build_live_popup_payload(payload: dict[str, Any]) -> PopupPayload:
 def build_test_popup_payload() -> PopupPayload:
     items = [{"name": "홍길동"}, {"name": "김현장"}]
     return PopupPayload(
-        title="근태 알림 테스트",
-        badge_text="TEST",
+        title="근태 알림 시험",
+        badge_text="시험",
         summary="팝업 표시와 버튼 동작을 확인하세요.",
         lines=_privacy_safe_lines(items, len(items)),
         accent="test",
         action_key="attendance",
-        confirm_text="근태 확인",
+        confirm_text="근태 화면 열기",
     )
 
 
@@ -255,12 +221,13 @@ def build_info_popup_payload(
     summary: str,
     lines: list[str] | None = None,
     *,
-    badge_text: str = "안내",
+    badge_text: str = "",
 ) -> PopupPayload:
     """단순 정보 팝업 — 수동 '바로 확인' 결과·서버 연결 확인 등 안내 전용.
 
-    action_key="info" 라 근태/점도/증량 섹션을 덮어쓰지 않고, 확인 버튼은 창만 닫는다.
-    창에 실제로 그려지는 건 lines 이므로(summary 는 로그용) 안내 문구를 첫 줄로 넣는다.
+    action_key="info" 라 근태/점도/증량 섹션을 덮어쓰지 않는다. 버튼은 '닫기' 하나뿐이다
+    (종전엔 확인·닫기·끄기 셋이 모두 창을 닫았다). 창에 그려지는 건 lines 라 안내 문구를
+    첫 줄로 넣는다.
     """
     body = [summary] if summary else []
     body.extend(lines or [])
@@ -271,7 +238,7 @@ def build_info_popup_payload(
         lines=body,
         accent="test",
         action_key="info",
-        confirm_text="확인",
+        confirm_text="닫기",
     )
 
 
@@ -287,108 +254,147 @@ def _viscosity_pending_count(item: dict[str, Any]) -> int:
     return 1
 
 
-def _viscosity_lot_line(item: dict[str, Any]) -> str:
-    """품목 한 줄 — 미측정 LOT 번호까지 보여 '무엇을' 재촉하는지 알게 한다.
+def _short_date(value: Any) -> str:
+    text = str(value or "").strip()
+    return text[5:10] if len(text) >= 10 else text
 
-    서버는 pending_lots 를 최대 10건(오래된 순)만 실어 주므로 줄에는 앞 3건만
-    펴고 나머지는 ' 외 N건'으로 센다(pending_count 는 전체 수). pending_lots 키가
-    없는 구서버는 종전 문구('점도를 입력하세요')로 폴백한다.
+
+def _viscosity_lines(items: list[dict[str, Any]]) -> list[str]:
+    """미측정 LOT 한 줄씩 — 'APB26112301 · 11-23 배합'. LOT 번호에 제품이 들어 있어
+    품목명을 앞에 되풀이하지 않는다. pending_lots 가 없는 구서버는 품목 단위로 적는다.
+    서버는 품목당 최대 10건(오래된 순)만 실어 주므로 남은 수는 pending_count 로 센다.
     """
-    code = str(item.get("code") or item.get("name") or "").strip()
-    lots = item.get("pending_lots")
-    if not isinstance(lots, list) or not lots:
-        return f"{code} 점도를 입력하세요."
-    count = _viscosity_pending_count(item)
-    shown = [str(lot.get("product_lot") or "").strip() for lot in lots[:3]]
-    lots_text = ", ".join(lot for lot in shown if lot)
-    remaining = count - len(shown)
-    if remaining > 0:
-        lots_text = f"{lots_text} 외 {remaining}건"
-    return f"{code} 미측정 {count}건: {lots_text}"
+    lines: list[str] = []
+    hidden = 0
+    for item in items:
+        code = str(item.get("code") or item.get("name") or "").strip()
+        lots = item.get("pending_lots")
+        count = _viscosity_pending_count(item)
+        if not isinstance(lots, list) or not lots:
+            if len(lines) < POPUP_MAX_LOTS:
+                lines.append(f"{code} 점도 미입력")
+            else:
+                hidden += count
+            continue
+        shown_here = 0
+        for lot in lots:
+            lot_no = str((lot or {}).get("product_lot") or "").strip()
+            if not lot_no:
+                continue
+            if len(lines) >= POPUP_MAX_LOTS:
+                break
+            date = _short_date((lot or {}).get("work_date"))
+            lines.append(f"{lot_no} · {date} 배합" if date else lot_no)
+            shown_here += 1
+        hidden += max(0, count - shown_here)
+    if hidden > 0:
+        lines.append(f"외 {hidden}건")
+    return lines
 
 
 def build_viscosity_popup_payload(payload: dict[str, Any]) -> PopupPayload:
     """점도 미측정 LOT 알림 — 서버 응답(daily_reading_reminders)의 pending_lots 로
-    품목별 미측정 LOT 을 나열한다(LOT 단위 알림, 2026-08-19).
+    미측정 LOT 을 한 줄씩 나열한다(LOT 단위 알림, 2026-08-19).
 
-    뱃지는 품목 수가 아니라 **미측정 LOT 총수**(pending_count 합) — '2품목 6LOT'처럼
-    실제 해야 할 일의 양을 보여준다. 구서버(pending_lots 없음)는 품목당 1건으로 센다.
+    건수는 품목 수가 아니라 미측정 LOT 총수(pending_count 합) — 실제 해야 할 일의 양.
     """
     items = list(payload.get("items") or [])
-    lines = [_viscosity_lot_line(item) for item in items[:POPUP_MAX_NAMES]]
-    remaining = max(0, len(items) - len(lines))
-    if remaining > 0:
-        lines.append(f"+{remaining}개 품목 추가")
     total_lots = sum(_viscosity_pending_count(item) for item in items)
     return PopupPayload(
-        title="점도 미측정 LOT",
-        badge_text=f"{total_lots}건" if items else "확인",
-        summary="측정하지 않은 배합 LOT 이 있습니다. 측정 후 등록하거나 측정 불가로 기록하세요.",
-        lines=lines,
-        accent="viscosity",
+        title="점도 미측정",
+        badge_text=f"{total_lots}건" if items else "",
+        summary="측정하지 않은 배합 LOT이 있습니다. 측정 후 등록하거나 측정 불가로 기록하세요.",
+        lines=_viscosity_lines(items),
         action_key="viscosity",
-        confirm_text="점도 등록",
+        confirm_text="점도 화면 열기",
         guide="점도를 등록하거나 측정 불가로 기록하세요.",
     )
 
 
 def build_rescale_popup_payload(payload: dict[str, Any]) -> PopupPayload:
-    """책임자 미확인 증량(rescale_unacked) 알림 — 최대 3건의 LOT 를 나열한다.
+    """책임자 미확인 증량·수기 입력 알림 — 기록마다 'LOT · 작업자 · 날짜' 한 줄.
 
-    count>0 인 동안 폴링 주기마다 반복 표시되므로(사후 확인 독려), 별도 중복 억제
-    없이 매번 최신 목록으로 그린다.
+    책임자가 판단에 쓰는 건 누가·언제다. 종전 줄('CSPB (CSPB26120601) 증량 확인 필요')은
+    제품 코드를 두 번 쓰고 제목을 되풀이했다(2026-12-08 디자인 검토).
     """
     items = list(payload.get("items") or [])
     count = max(int(payload.get("count") or len(items)), len(items))
-    # kind: "rescale"(증량 부재) | "manual"(수기 입력 부재) | "both". 서버가 2026-07-25 부터
-    # 두 종류를 같은 채널로 보낸다. 구 서버(kind 없음)는 증량으로 간주 — 하위호환.
-    _KIND_LABEL = {"manual": "수기 입력 확인 필요", "both": "증량·수기 입력 확인 필요"}
+    # kind: "rescale"(증량 부재) | "manual"(수기 입력 부재) | "both". 구 서버(kind 없음)는 증량.
+    kinds = {str(item.get("kind") or "rescale") for item in items}
+    mixed = len(kinds) > 1 or "both" in kinds
+    kind_word = {"rescale": "증량", "manual": "수기 입력", "both": "증량·수기 입력"}
     lines: list[str] = []
     for item in items[:POPUP_MAX_NAMES]:
-        product = str(item.get("product_name") or "").strip()
         lot = str(item.get("product_lot") or "").strip()
-        label = f"{product} ({lot})" if lot else product or lot or "배합 기록"
-        suffix = _KIND_LABEL.get(str(item.get("kind") or "rescale"), "증량 확인 필요")
-        lines.append(f"{label} · {suffix}")
+        head = lot or str(item.get("product_name") or "").strip() or "배합 기록"
+        parts = [head]
+        worker = str(item.get("worker") or "").strip()
+        if worker:
+            parts.append(worker)
+        date = _short_date(item.get("work_date"))
+        if date:
+            parts.append(date)
+        if mixed:
+            parts.append(kind_word.get(str(item.get("kind") or "rescale"), "증량"))
+        lines.append(" · ".join(parts))
     remaining = max(0, count - len(lines))
     if remaining > 0:
-        lines.append(f"+{remaining}건")
-    if not lines:
-        lines.append("미확인 항목이 없습니다.")
-    kinds = {str(item.get("kind") or "rescale") for item in items}
+        lines.append(f"외 {remaining}건")
     if kinds <= {"rescale"}:
-        title = "미확인 증량"
+        title = "증량 미확인"
     elif kinds <= {"manual"}:
-        title = "미확인 수기 입력"
+        title = "수기 입력 미확인"
     else:
-        title = "미확인 증량 · 수기 입력"
+        title = "증량·수기 입력 미확인"
     return PopupPayload(
         title=title,
-        badge_text=f"{count}건" if count else "확인",
+        badge_text=f"{count}건" if count else "",
         summary="책임자 확인이 필요한 기록이 있습니다. 배합 기록에서 확인하세요.",
         lines=lines,
-        accent="rescale",
         action_key="rescale",
         confirm_text="배합 기록 열기",
-        # 현장 작업자가 받는 알림이지만 처리는 책임자 몫이다 — 그걸 알려야 '그만'을 안 누른다.
+        # 현장 작업자가 받는 알림이지만 처리는 책임자 몫이다 — 그걸 알려야 끄려 하지 않는다.
         guide="책임자가 배합 기록에서 확인하면 사라집니다.",
     )
 
 
-class AttendanceAlertPopupManager:
-    """근태·점도 알림을 한 창에 섹션으로 합쳐 보여주는 팝업 매니저.
+def _button(parent: Any, text: str, command: Callable[[], None], *, primary: bool) -> Any:
+    """버튼 두 가지뿐 — 채운 남색(이 창에서 할 일)과 테두리 흰색(나머지)."""
+    assert tk is not None
+    if primary:
+        return tk.Button(
+            parent, text=text, command=command,
+            bg=BRAND, fg="#ffffff", activebackground=BRAND_STRONG, activeforeground="#ffffff",
+            relief="flat", bd=0, highlightthickness=0, padx=14, pady=6,
+            font=(FONT, FS_BODY, "bold"), cursor="hand2",
+        )
+    # Tk 의 relief="solid" 테두리는 검은 굵은 선이라, 연한 테두리색 틀로 1px 를 두른다.
+    frame = tk.Frame(parent, bg=BORDER_STRONG, padx=1, pady=1)
+    tk.Button(
+        frame, text=text, command=command,
+        bg=PANEL_BG, fg=PANEL_TEXT, activebackground=SECONDARY_HOVER, activeforeground=PANEL_TEXT,
+        relief="flat", bd=0, highlightthickness=0, padx=13, pady=5,
+        font=(FONT, FS_BODY), cursor="hand2",
+    ).pack()
+    return frame
 
-    두 종류가 겹쳐 와도 하나가 다른 하나를 덮어쓰지 않고, 종류별 섹션(표/목록)과
-    종류별 확인 버튼을 한 창에 쌓아 보여준다. 한 종류만 있으면 그 섹션만 뜬다.
+
+class AttendanceAlertPopupManager:
+    """근태·점도·증량 알림을 한 창에 섹션으로 합쳐 보여주는 팝업 매니저.
+
+    여러 종류가 겹쳐 와도 하나가 다른 하나를 덮어쓰지 않는다. 섹션 모양은 종류가 하나든
+    여럿이든 같다(제목·건수·버튼 위치가 창 모양에 따라 바뀌지 않게).
     """
 
     def __init__(
         self,
         on_confirm: Callable[[PopupPayload], None],
         on_dismiss_today: Callable[[], None],
+        now_provider: Callable[[], _dt.datetime] | None = None,
     ) -> None:
         self._on_confirm = on_confirm
         self._on_dismiss_today = on_dismiss_today
+        self._now = now_provider or _dt.datetime.now
         # 큐 항목: ("show", payload) | ("call", fn(root)) | ("shutdown", None).
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -398,6 +404,7 @@ class AttendanceAlertPopupManager:
         self._body = None  # 섹션을 새로 그리는 컨테이너(매 렌더마다 자식 제거 후 재구성)
         # 현재 창에 표시 중인 섹션들. kind(action_key) -> 최신 payload.
         self._sections: dict[str, PopupPayload] = {}
+        self._updated_at: _dt.datetime | None = None
         self._drag_from: tuple[int, int] | None = None
         self._moved = False  # 작업자가 끌어 옮겼으면 다시 그려도 그 자리를 지킨다
 
@@ -485,33 +492,30 @@ class AttendanceAlertPopupManager:
         window.attributes("-topmost", True)
         window.overrideredirect(True)
         window.resizable(False, False)
-        window.configure(bg=PANEL_BORDER)
+        window.configure(bg=BORDER_STRONG)
         window.protocol("WM_DELETE_WINDOW", self._dismiss)
-        body = tk.Frame(
-            window,
-            bg=PANEL_BG,
-            highlightthickness=1,
-            highlightbackground=PANEL_BORDER,
-            highlightcolor=PANEL_BORDER,
-            padx=16,
-            pady=14,
-        )
-        body.pack(fill="both", expand=True)
+        window.bind("<Escape>", lambda _e: self._dismiss())
+        body = tk.Frame(window, bg=PANEL_BG, padx=20, pady=16)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
         self._body = body
         self._window = window
 
     # ── 병합 + 렌더 ──────────────────────────────────────────────
     def _show_payload(self, payload: PopupPayload) -> None:
         self._sections[payload.action_key] = payload
+        self._updated_at = self._now()
         self._render()
+
+    def _order(self) -> list[str]:
+        order = [k for k in KIND_ORDER if k in self._sections]
+        # 알 수 없는 종류가 있으면 뒤에 붙임(안전)
+        return order + [k for k in self._sections if k not in KIND_ORDER]
 
     def _render(self) -> None:
         self._ensure_window()
         if self._window is None or self._body is None:
             return
-        order = [k for k in KIND_ORDER if k in self._sections]
-        # 알 수 없는 종류가 있으면 뒤에 붙임(안전)
-        order += [k for k in self._sections if k not in KIND_ORDER]
+        order = self._order()
         if not order:
             self._dismiss()
             return
@@ -519,16 +523,22 @@ class AttendanceAlertPopupManager:
         for child in self._body.winfo_children():
             child.destroy()
 
-        # 한 종류만 있으면 그 알림 하나만(제목 중복 없이). 둘 이상이면 공용 헤더 + 섹션들.
-        if len(order) == 1:
-            self._build_single(self._sections[order[0]])
-        else:
+        # 여럿이면 맨 위에 '확인할 일 N건' 한 줄. 하나면 섹션 제목이 곧 창 제목이다.
+        if len(order) > 1:
             self._build_multi_header(order)
-            for index, kind in enumerate(order):
-                if index > 0:
-                    tk.Frame(self._body, bg=HAIR, height=1).pack(fill="x", pady=(12, 0))
-                self._build_section(self._sections[kind])
-            self._build_footer()
+        # 채운 버튼은 창 하나에 하나만 — 작업자가 처리할 첫 섹션. 증량은 책임자 몫이라 보조.
+        primary_kind = next((k for k in order if k not in ("rescale", "info")), None)
+        for index, kind in enumerate(order):
+            if index > 0 or len(order) > 1:
+                tk.Frame(self._body, bg=BORDER_SUBTLE, height=1).pack(
+                    fill="x", pady=(14 if index > 0 else 12, 0)
+                )
+            self._build_section(
+                self._sections[kind],
+                primary=kind == primary_kind,
+                big_title=len(order) == 1,
+            )
+        self._build_footer(order)
 
         self._window.update_idletasks()
         width = self._window.winfo_reqwidth()
@@ -546,106 +556,55 @@ class AttendanceAlertPopupManager:
         self._window.deiconify()
         self._window.lift()
 
-    def _build_single(self, payload: PopupPayload) -> None:
-        """한 종류만 있을 때 — 헤더(제목+개수) + 본문 + 하단(해당 확인 버튼). 제목 중복 없음."""
-        assert tk is not None
-        accent = ACCENT_TOKENS.get(payload.accent, ACCENT_TOKENS["live"])
-        header = tk.Frame(self._body, bg=PANEL_BG)
-        header.pack(fill="x")
-        left = tk.Frame(header, bg=PANEL_BG)
-        left.pack(side="left", fill="x", expand=True)
-        dot = tk.Canvas(left, width=10, height=10, bg=PANEL_BG, highlightthickness=0, bd=0)
-        dot.create_oval(2, 2, 8, 8, fill=accent["dot"], outline="")
-        dot.pack(side="left", pady=(3, 0))
-        tk.Label(
-            left, text=payload.title, bg=PANEL_BG, fg=PANEL_TEXT,
-            font=(FONT, FS_TITLE, "bold"), anchor="w", justify="left",
-        ).pack(side="left", padx=(8, 0))
-        tk.Label(
-            header, text=payload.badge_text, bg=accent["badge_bg"], fg=accent["badge_fg"],
-            font=(FONT, FS_BADGE, "bold"), padx=10, pady=3,
-        ).pack(side="right")
-
-        self._make_draggable(header)
-        self._render_guide(self._body, payload.guide)
-        body = tk.Frame(self._body, bg=PANEL_BG)
-        body.pack(fill="x", pady=(12, 0))
-        if payload.table_rows:
-            self._render_table(body, payload.table_rows)
-        self._render_lines(body, payload.lines)
-
-        self._build_footer(primary=payload)
-
     def _build_multi_header(self, order: list[str]) -> None:
-        """둘 이상일 때 공용 헤더 — '현장 확인 필요' + 종류별 배지(근태 N건 · 점도 M개)."""
         assert tk is not None
+        total = 0
+        for kind in order:
+            digits = "".join(ch for ch in self._sections[kind].badge_text if ch.isdigit())
+            total += int(digits) if digits else 0
         header = tk.Frame(self._body, bg=PANEL_BG)
         header.pack(fill="x")
-        left = tk.Frame(header, bg=PANEL_BG)
-        left.pack(side="left", fill="x", expand=True)
-        dot = tk.Canvas(left, width=10, height=10, bg=PANEL_BG, highlightthickness=0, bd=0)
-        dot.create_oval(2, 2, 8, 8, fill="#334155", outline="")
-        dot.pack(side="left", pady=(3, 0))
+        text = f"확인할 일 {total}건" if total else "확인할 일"
         tk.Label(
-            left, text="현장 확인 필요", bg=PANEL_BG, fg=PANEL_TEXT,
-            font=(FONT, FS_TITLE, "bold"), anchor="w", justify="left",
-        ).pack(side="left", padx=(8, 0))
-
+            header, text=text, bg=PANEL_BG, fg=PANEL_TEXT,
+            font=(FONT, FS_TITLE, "bold"), anchor="w",
+        ).pack(side="left")
         self._make_draggable(header)
-        badges = tk.Frame(header, bg=PANEL_BG)
-        badges.pack(side="right")
-        for kind in order:
-            payload = self._sections[kind]
-            accent = ACCENT_TOKENS.get(payload.accent, ACCENT_TOKENS["live"])
-            text = f"{KIND_LABEL.get(kind, '')} {payload.badge_text}".strip()
-            tk.Label(
-                badges, text=text, bg=accent["badge_bg"], fg=accent["badge_fg"],
-                font=(FONT, FS_BADGE, "bold"), padx=10, pady=3,
-            ).pack(side="left", padx=(6, 0))
 
-    def _build_section(self, payload: PopupPayload) -> None:
+    def _build_section(self, payload: PopupPayload, *, primary: bool, big_title: bool) -> None:
         assert tk is not None
-        accent = ACCENT_TOKENS.get(payload.accent, ACCENT_TOKENS["live"])
         section = tk.Frame(self._body, bg=PANEL_BG)
-        section.pack(fill="x", pady=(12, 0))
+        section.pack(fill="x", pady=(0 if big_title else 12, 0))
 
         head = tk.Frame(section, bg=PANEL_BG)
-        head.pack(fill="x", pady=(0, 8))
-        left = tk.Frame(head, bg=PANEL_BG)
-        left.pack(side="left")
-        dot = tk.Canvas(left, width=8, height=8, bg=PANEL_BG, highlightthickness=0, bd=0)
-        dot.create_oval(1, 1, 7, 7, fill=accent["dot"], outline="")
-        dot.pack(side="left", pady=(4, 0))
+        head.pack(fill="x")
+        title = tk.Frame(head, bg=PANEL_BG)
+        title.pack(side="left", fill="x", expand=True)
         tk.Label(
-            left, text=KIND_SECTION_TITLE.get(payload.action_key, payload.title),
-            bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_SECTION, "bold"),
-        ).pack(side="left", padx=(8, 0))
-        tk.Label(
-            left, text=payload.badge_text, bg=PANEL_BG, fg=PANEL_TEXT,
-            font=(FONT, FS_BODY),
-        ).pack(side="left", padx=(6, 0))
+            title, text=payload.title, bg=PANEL_BG, fg=PANEL_TEXT,
+            font=(FONT, FS_TITLE if big_title else FS_SECTION, "bold"),
+        ).pack(side="left")
+        if payload.badge_text:
+            tk.Label(
+                title, text=payload.badge_text, bg=PANEL_BG, fg=PANEL_TEXT,
+                font=(FONT, FS_BODY),
+            ).pack(side="left", padx=(8, 0), pady=(2, 0))
+        if big_title:
+            self._make_draggable(head)
+        if payload.action_key != "info":
+            _button(
+                head, payload.confirm_text,
+                lambda p=payload: self._confirm_section(p), primary=primary,
+            ).pack(side="right", padx=(16, 0))
 
-        tk.Button(
-            head, text=payload.confirm_text, command=lambda p=payload: self._confirm_section(p),
-            bg=accent["primary_bg"], fg=accent["primary_fg"],
-            activebackground=accent["primary_active"], activeforeground=accent["primary_fg"],
-            relief="flat", bd=0, padx=14, pady=6, font=(FONT, FS_BODY, "bold"), cursor="hand2",
-        ).pack(side="right")
-
-        self._render_guide(section, payload.guide, top=0, bottom=8)
+        if payload.guide:
+            tk.Label(
+                section, text=payload.guide, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
+                anchor="w", justify="left", wraplength=POPUP_WIDTH - 40,
+            ).pack(fill="x", anchor="w", pady=(6, 0))
         if payload.table_rows:
             self._render_table(section, payload.table_rows)
         self._render_lines(section, payload.lines)
-
-    def _render_guide(self, parent: Any, text: str, top: int = 6, bottom: int = 0) -> None:
-        """안내 한 줄 — 이 알림을 누가·어떻게 없애는지. 본문색(흐린 회색 금지)."""
-        assert tk is not None
-        if not text:
-            return
-        tk.Label(
-            parent, text=text, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
-            anchor="w", justify="left", wraplength=POPUP_WIDTH - 52,
-        ).pack(fill="x", anchor="w", pady=(top, bottom))
 
     def _make_draggable(self, widget: Any) -> None:
         """제목줄을 끌어 창을 옮긴다 — 제목 표시줄이 없는 창이라 배합 화면의 저장 버튼
@@ -682,79 +641,62 @@ class AttendanceAlertPopupManager:
 
     def _render_table(self, parent: Any, rows: list[dict[str, str]]) -> None:
         assert tk is not None
-        # 구분(번호)·추가 내용·처리 상황 열은 뺐다(2026-08-19) — 번호는 뜻을 알 수 없는
-        # 내부 분류값, 추가 내용은 내용과 중복, 처리 상황은 서버가 항상 빈칸으로 준다
-        # (미처리만 알리므로). 원문 사유는 _detail_content 가 내용 칸에 합친다.
+        # 성명·일자·내용 세 칸(2026-12-08). 부서는 그 PC 를 쓰는 팀이라 거의 같은 값이고,
+        # 사번은 성명과 겹쳤다. 구분(번호)·추가 내용·처리 상황은 2026-08-19 에 이미 뺐다.
         columns = [
-            ("emp_id", "사번", 8, "center"),
-            ("name", "성명", 8, "center"),
-            ("department", "부서", 12, "w"),
-            ("date", "일자", 7, "center"),
-            ("content", "내용", 16, "w"),
+            ("name", "성명", 8, "w"),
+            ("date", "일자", 6, "w"),
+            ("content", "내용", 14, "w"),
         ]
-        table = tk.Frame(parent, bg=TABLE_BORDER, highlightthickness=1, highlightbackground=TABLE_BORDER)
-        table.pack(fill="x")
+        table = tk.Frame(parent, bg=BORDER_STRONG)
+        table.pack(fill="x", pady=(10, 0))
         for index, (key, label, width, anchor) in enumerate(columns):
             table.grid_columnconfigure(index, weight=1 if key == "content" else 0)
             tk.Label(
                 table, text=label, bg=TABLE_HEADER_BG, fg=PANEL_TEXT,
-                font=(FONT, FS_BODY, "bold"), width=width, padx=6, pady=5, anchor=anchor,
-            ).grid(row=0, column=index, sticky="nsew", padx=(0, 1), pady=(0, 1))
+                font=(FONT, FS_BODY, "bold"), width=width, padx=8, pady=5, anchor=anchor,
+            ).grid(row=0, column=index, sticky="nsew", padx=(1 if index == 0 else 0, 1), pady=(1, 1))
         for row_index, row_data in enumerate(rows, start=1):
             bg = PANEL_BG if row_index % 2 else TABLE_ROW_ALT
             for column_index, (key, _label, width, anchor) in enumerate(columns):
                 tk.Label(
-                    table, text=row_data.get(key, ""), bg=bg, fg=LINE_TEXT,
-                    font=(FONT, FS_BODY), width=width, padx=5, pady=5, anchor=anchor,
-                    justify="left" if anchor == "w" else "center",
-                    wraplength=260 if key == "content" else 180,
-                ).grid(row=row_index, column=column_index, sticky="nsew", padx=(0, 1), pady=(0, 1))
+                    table, text=row_data.get(key, ""), bg=bg, fg=PANEL_TEXT,
+                    font=(FONT, FS_BODY), width=width, padx=8, pady=5, anchor=anchor,
+                    justify="left",
+                ).grid(
+                    row=row_index, column=column_index, sticky="nsew",
+                    padx=(1 if column_index == 0 else 0, 1), pady=(0, 1),
+                )
 
     def _render_lines(self, parent: Any, lines: list[str]) -> None:
         assert tk is not None
+        if not lines:
+            return
+        box = tk.Frame(parent, bg=PANEL_BG)
+        box.pack(fill="x", pady=(8, 0))
         for line in lines:
-            row = tk.Frame(parent, bg=PANEL_BG)
-            row.pack(fill="x", pady=2)
-            if line.startswith("+"):
-                tk.Label(
-                    row, text=line, bg=PANEL_BG, fg=LINE_TEXT,
-                    font=(FONT, FS_BODY, "bold"), anchor="w", justify="left",
-                ).pack(fill="x", anchor="w")
-                continue
-            dot = tk.Canvas(row, width=8, height=8, bg=PANEL_BG, highlightthickness=0, bd=0)
-            dot.create_oval(2, 2, 6, 6, fill="#94a3b8", outline="")
-            dot.pack(side="left", pady=(5, 0))
             tk.Label(
-                row, text=line, bg=PANEL_BG, fg=LINE_TEXT, font=(FONT, FS_BODY),
-                anchor="w", justify="left", wraplength=POPUP_WIDTH - 52,
-            ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+                box, text=line, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
+                anchor="w", justify="left", wraplength=POPUP_WIDTH - 40,
+            ).pack(fill="x", anchor="w", pady=1)
 
-    def _build_footer(self, primary: PopupPayload | None = None) -> None:
+    def _build_footer(self, order: list[str]) -> None:
         assert tk is not None
-        buttons = tk.Frame(self._body, bg=PANEL_BG)
-        buttons.pack(fill="x", pady=(16, 0))
-        # 단일 섹션이면 확인 버튼을 하단에 둔다(복수일 땐 확인 버튼이 각 섹션에 있음).
-        if primary is not None:
-            accent = ACCENT_TOKENS.get(primary.accent, ACCENT_TOKENS["live"])
-            tk.Button(
-                buttons, text=primary.confirm_text,
-                command=lambda p=primary: self._confirm_section(p),
-                bg=accent["primary_bg"], fg=accent["primary_fg"],
-                activebackground=accent["primary_active"], activeforeground=accent["primary_fg"],
-                relief="flat", bd=0, padx=16, pady=8, font=(FONT, FS_BODY, "bold"), cursor="hand2",
-            ).pack(side="left")
-        tk.Button(
-            buttons, text="닫기", command=self._dismiss,
-            bg=BUTTON_SUBTLE_BG, fg=BUTTON_SUBTLE_FG, activebackground="#e2e8f0",
-            activeforeground=BUTTON_SUBTLE_FG, relief="flat", bd=0, padx=14, pady=8,
-            font=(FONT, FS_BODY), cursor="hand2",
-        ).pack(side="left", padx=(8, 0) if primary is not None else (0, 0))
-        tk.Button(
-            buttons, text="이번 근무 동안 끄기", command=self._dismiss_today,
-            bg=PANEL_BG, fg=BUTTON_SUBTLE_FG, activebackground=PANEL_BG,
-            activeforeground=BUTTON_SUBTLE_FG, relief="flat", bd=0, padx=4, pady=8,
-            font=(FONT, FS_BODY), cursor="hand2",
-        ).pack(side="right")
+        footer = tk.Frame(self._body, bg=PANEL_BG)
+        footer.pack(fill="x", pady=(18, 0))
+        _button(footer, "닫기", self._dismiss, primary=False).pack(side="left")
+        if self._updated_at is not None:
+            tk.Label(
+                footer, text=f"{self._updated_at:%H:%M} 확인", bg=PANEL_BG, fg=TEXT_SECONDARY,
+                font=(FONT, FS_FOOT),
+            ).pack(side="left", padx=(12, 0), pady=(4, 0))
+        # 끄기는 끌 수 있는 종류(근태·점도)가 창에 있을 때만, 무엇을 언제까지 끄는지 적어서.
+        if any(kind in MUTABLE_KINDS for kind in order):
+            until = schedule.next_shift_change(self._now())
+            _button(
+                footer, f"근태·점도 알림 {until.hour}시까지 끄기", self._dismiss_today,
+                primary=False,
+            ).pack(side="right")
 
     # ── 동작 ─────────────────────────────────────────────────────
     def _confirm_section(self, payload: PopupPayload) -> None:
@@ -774,10 +716,16 @@ class AttendanceAlertPopupManager:
             self._window.withdraw()
 
     def _dismiss_today(self) -> None:
+        """근태·점도 알림을 다음 교대까지 끈다. 증량 섹션은 창에 남긴다."""
         try:
             self._on_dismiss_today()
         finally:
-            self._dismiss()
+            for kind in MUTABLE_KINDS:
+                self._sections.pop(kind, None)
+            if any(kind != "info" for kind in self._sections):
+                self._render()
+            else:
+                self._dismiss()
 
     def _destroy_window(self) -> None:
         if self._window is None:

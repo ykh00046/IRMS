@@ -138,9 +138,9 @@ class AttendanceAlertPollerTests(unittest.TestCase):
             poller._poll_and_notify(force=True)
 
         self.assertEqual(len(presented), 1)
-        self.assertEqual(presented[0].title, "근태 확인 필요")
+        self.assertEqual(presented[0].title, "근태 미처리")
         self.assertEqual(presented[0].badge_text, "1건")
-        self.assertEqual(presented[0].confirm_text, "근태 확인")
+        self.assertEqual(presented[0].confirm_text, "근태 화면 열기")
         self.assertEqual(presented[0].table_rows[0]["emp_id"], "260445")
 
     def test_live_popup_payload_builds_table_rows_and_remaining_count(self) -> None:
@@ -173,11 +173,11 @@ class AttendanceAlertPollerTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(payload.title, "근태 확인 필요")
+        self.assertEqual(payload.title, "근태 미처리")
         self.assertEqual(payload.badge_text, "9건")
         self.assertTrue(payload.summary.startswith("이번 달 미처리 근태 특이사항을 확인해주세요."))
         self.assertEqual(len(payload.table_rows), 8)
-        self.assertEqual(payload.lines, ["+1건 추가"])
+        self.assertEqual(payload.lines, ["외 1건"])
         self.assertEqual(payload.table_rows[0]["emp_id"], "240910")
         self.assertEqual(payload.table_rows[0]["date"], "05-04")
         # 구분 번호·추가 내용 칸은 사라지고(2026-08-19), 내용은 유형 제목만 — 원문
@@ -270,11 +270,11 @@ class ViscosityAlertPollerTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(payload.title, "점도 미측정 LOT")
+        self.assertEqual(payload.title, "점도 미측정")
         self.assertEqual(payload.badge_text, "1건")   # 구서버는 품목당 1건 폴백
-        self.assertEqual(payload.lines, ["PB 점도를 입력하세요."])
+        self.assertEqual(payload.lines, ["PB 점도 미입력"])
         self.assertEqual(payload.action_key, "viscosity")
-        self.assertEqual(payload.confirm_text, "점도 등록")
+        self.assertEqual(payload.confirm_text, "점도 화면 열기")
 
     def test_viscosity_popup_lists_pending_lots_and_badge_counts_lots(self) -> None:
         """LOT 단위 알림(2026-08-19) — 줄에 미측정 LOT 번호, 뱃지에 LOT 총수."""
@@ -328,20 +328,21 @@ class ViscosityAlertPollerTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(payload.title, "점도 미측정 LOT")
-        self.assertEqual(
-            payload.summary,
-            "측정하지 않은 배합 LOT 이 있습니다. 측정 후 등록하거나 측정 불가로 기록하세요.",
-        )
+        self.assertEqual(payload.title, "점도 미측정")
+        self.assertEqual(payload.guide, "점도를 등록하거나 측정 불가로 기록하세요.")
         # 뱃지는 품목 수(4)가 아니라 미측정 LOT 총수(2+4+1+1).
         self.assertEqual(payload.badge_text, "8건")
         self.assertEqual(
             payload.lines,
             [
-                "PB 미측정 2건: 26061801, 26061901",
-                "SBCT 미측정 4건: 26061701, 26061802, 26061903 외 1건",
-                "SCRA 미측정 1건: 26061904",
-                "+1개 품목 추가",   # 4번째 품목(ZINC)은 POPUP_MAX_NAMES 초과
+                # LOT 한 줄씩 'LOT · 배합일', 최대 5줄. 남은 수는 pending_count 로 센다
+                # (SBCT 는 4건 중 3건 표시·1건 남음 + SCRA 1 + ZINC 1 = 외 3건).
+                "26061801 · 06-18 배합",
+                "26061901 · 06-19 배합",
+                "26061701 · 06-17 배합",
+                "26061802 · 06-18 배합",
+                "26061903 · 06-19 배합",
+                "외 3건",
             ],
         )
 
@@ -421,7 +422,7 @@ class ViscosityAlertPollerTests(unittest.TestCase):
             poller._poll_and_notify(slot_key="2026-07-01T09")   # 새 LOT → 재알림
 
         self.assertEqual(len(presented), 2)
-        self.assertIn("26061902", presented[1].lines[0])
+        self.assertIn("26061902", " ".join(presented[1].lines))
 
     def test_viscosity_duplicate_signature_is_suppressed_in_same_slot(self) -> None:
         presented: list[PopupPayload] = []
@@ -599,7 +600,8 @@ class TrayNavigationTests(unittest.TestCase):
         self.assertFalse(app._viscosity_active())      # 점도는 꺼짐
         self.assertTrue(app._any_alert_enabled())
 
-    def test_shift_mute_suppresses_all_alert_types(self) -> None:
+    def test_shift_mute_spares_rescale_alerts(self) -> None:
+        # 증량 미확인은 책임자 몫이라 '근무 동안 끄기'로 꺼지지 않는다(2026-12-08 결정).
         app = tray_main.TrayApp.__new__(tray_main.TrayApp)
         app.config = Config(attendance_alerts_enabled=True, viscosity_alerts_enabled=True)
         app._alert_mute_until = dt.datetime(2026, 12, 8, 19, 0)
@@ -607,7 +609,7 @@ class TrayNavigationTests(unittest.TestCase):
         with patch("tray_client.src.main._now", return_value=dt.datetime(2026, 12, 8, 10, 0)):
             self.assertFalse(app._attendance_active())
             self.assertFalse(app._viscosity_active())
-            self.assertFalse(app._rescale_active())
+            self.assertTrue(app._rescale_active())
 
     def test_rescale_confirm_opens_unacked_records_only(self) -> None:
         self.assertEqual(
@@ -670,11 +672,14 @@ class RescaleRepeatTests(unittest.TestCase):
         from tray_client.src.attendance_popup import build_rescale_popup_payload
 
         only = build_rescale_popup_payload({"count": 1, "items": [{"product_name": "CSPB", "product_lot": "CSPB26120601", "kind": "rescale"}]})
-        self.assertEqual(only.title, "미확인 증량")
+        self.assertEqual(only.title, "증량 미확인")
         self.assertIn("책임자", only.guide)
-        self.assertEqual(only.lines, ["CSPB (CSPB26120601) · 증량 확인 필요"])
-        mixed = build_rescale_popup_payload({"count": 2, "items": [{"kind": "rescale"}, {"kind": "manual"}]})
-        self.assertEqual(mixed.title, "미확인 증량 · 수기 입력")
+        self.assertEqual(only.lines, ["CSPB26120601"])
+        full = build_rescale_popup_payload({"count": 1, "items": [{"product_lot": "CSPB26120601", "worker": "권효성", "work_date": "2026-12-06", "kind": "rescale"}]})
+        self.assertEqual(full.lines, ["CSPB26120601 · 권효성 · 12-06"])
+        mixed = build_rescale_popup_payload({"count": 2, "items": [{"product_lot": "A1", "kind": "rescale"}, {"product_lot": "B2", "kind": "manual"}]})
+        self.assertEqual(mixed.title, "증량·수기 입력 미확인")
+        self.assertEqual(mixed.lines, ["A1 · 증량", "B2 · 수기 입력"])
 
 
 class ManualCheckFeedbackTests(unittest.TestCase):
