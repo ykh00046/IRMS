@@ -358,6 +358,31 @@ def build_rescale_popup_payload(payload: dict[str, Any]) -> PopupPayload:
     )
 
 
+COMPACT_LEVELS = (3, 1)
+_MORE_PREFIX = "외 "
+
+
+def _compact_rows_lines(
+    rows: list[dict[str, str]], lines: list[str], limit: int
+) -> tuple[list[dict[str, str]], list[str]]:
+    """줄 수를 limit 로 줄이고 가린 만큼을 '외 N건'에 더한다(빌더가 붙인 꼬리 포함)."""
+    def _tail_count(items: list[str]) -> tuple[list[str], int]:
+        if items and items[-1].startswith(_MORE_PREFIX) and items[-1].endswith("건"):
+            digits = items[-1][len(_MORE_PREFIX):-1].strip()
+            if digits.isdigit():
+                return items[:-1], int(digits)
+        return items, 0
+
+    body, hidden = _tail_count(list(lines))
+    if rows:
+        hidden += max(0, len(rows) - limit)
+        rows = rows[:limit]
+        return rows, ([*body, f"외 {hidden}건"] if hidden else body)
+    hidden += max(0, len(body) - limit)
+    body = body[:limit]
+    return rows, ([*body, f"외 {hidden}건"] if hidden else body)
+
+
 def _button(parent: Any, text: str, command: Callable[[], None], *, primary: bool) -> Any:
     """버튼 두 가지뿐 — 채운 남색(이 창에서 할 일)과 테두리 흰색(나머지)."""
     assert tk is not None
@@ -407,6 +432,9 @@ class AttendanceAlertPopupManager:
         self._updated_at: _dt.datetime | None = None
         self._drag_from: tuple[int, int] | None = None
         self._moved = False  # 작업자가 끌어 옮겼으면 다시 그려도 그 자리를 지킨다
+        # 창이 화면보다 길면 섹션마다 줄 수를 줄여 다시 그린다(배율 150% 노트북 등에서
+        # 세 종류가 겹치면 닫기 버튼이 화면 밖으로 나갔다, 2026-12-08).
+        self._compact = 0  # 0=그대로, 아니면 섹션당 최대 줄 수
 
     def start(self) -> None:
         if tk is None:
@@ -512,6 +540,17 @@ class AttendanceAlertPopupManager:
         return order + [k for k in self._sections if k not in KIND_ORDER]
 
     def _render(self) -> None:
+        # 화면에 들어갈 때까지 줄이기: 그대로 → 섹션당 3줄 → 1줄+안내 줄 생략.
+        for level in (0, *COMPACT_LEVELS):
+            self._compact = level
+            self._render_once()
+            if self._window is None or not self._sections:
+                return
+            limit = self._window.winfo_screenheight() - 2 * POPUP_MARGIN_Y
+            if self._window.winfo_reqheight() <= limit:
+                return
+
+    def _render_once(self) -> None:
         self._ensure_window()
         if self._window is None or self._body is None:
             return
@@ -597,14 +636,17 @@ class AttendanceAlertPopupManager:
                 lambda p=payload: self._confirm_section(p), primary=primary,
             ).pack(side="right", padx=(16, 0))
 
-        if payload.guide:
+        if payload.guide and self._compact != COMPACT_LEVELS[-1]:
             tk.Label(
                 section, text=payload.guide, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
                 anchor="w", justify="left", wraplength=POPUP_WIDTH - 40,
             ).pack(fill="x", anchor="w", pady=(6, 0))
-        if payload.table_rows:
-            self._render_table(section, payload.table_rows)
-        self._render_lines(section, payload.lines)
+        rows, lines = payload.table_rows, payload.lines
+        if self._compact:
+            rows, lines = _compact_rows_lines(rows, lines, self._compact)
+        if rows:
+            self._render_table(section, rows)
+        self._render_lines(section, lines)
 
     def _make_draggable(self, widget: Any) -> None:
         """제목줄을 끌어 창을 옮긴다 — 제목 표시줄이 없는 창이라 배합 화면의 저장 버튼
@@ -643,25 +685,27 @@ class AttendanceAlertPopupManager:
         assert tk is not None
         # 성명·일자·내용 세 칸(2026-12-08). 부서는 그 PC 를 쓰는 팀이라 거의 같은 값이고,
         # 사번은 성명과 겹쳤다. 구분(번호)·추가 내용·처리 상황은 2026-08-19 에 이미 뺐다.
+        # 칸 너비는 최소 폭만 정하고 글자가 길면 칸이 늘어난다(종전 고정 글자 수는
+        # 여섯 글자 이름을 잘랐다).
         columns = [
-            ("name", "성명", 8, "w"),
-            ("date", "일자", 6, "w"),
-            ("content", "내용", 14, "w"),
+            ("name", "성명", 90, "w"),
+            ("date", "일자", 64, "w"),
+            ("content", "내용", 150, "w"),
         ]
         table = tk.Frame(parent, bg=BORDER_STRONG)
         table.pack(fill="x", pady=(10, 0))
-        for index, (key, label, width, anchor) in enumerate(columns):
-            table.grid_columnconfigure(index, weight=1 if key == "content" else 0)
+        for index, (key, label, minsize, anchor) in enumerate(columns):
+            table.grid_columnconfigure(index, weight=1 if key == "content" else 0, minsize=minsize)
             tk.Label(
                 table, text=label, bg=TABLE_HEADER_BG, fg=PANEL_TEXT,
-                font=(FONT, FS_BODY, "bold"), width=width, padx=8, pady=5, anchor=anchor,
+                font=(FONT, FS_BODY, "bold"), padx=8, pady=5, anchor=anchor,
             ).grid(row=0, column=index, sticky="nsew", padx=(1 if index == 0 else 0, 1), pady=(1, 1))
         for row_index, row_data in enumerate(rows, start=1):
             bg = PANEL_BG if row_index % 2 else TABLE_ROW_ALT
-            for column_index, (key, _label, width, anchor) in enumerate(columns):
+            for column_index, (key, _label, _minsize, anchor) in enumerate(columns):
                 tk.Label(
                     table, text=row_data.get(key, ""), bg=bg, fg=PANEL_TEXT,
-                    font=(FONT, FS_BODY), width=width, padx=8, pady=5, anchor=anchor,
+                    font=(FONT, FS_BODY), padx=8, pady=5, anchor=anchor,
                     justify="left",
                 ).grid(
                     row=row_index, column=column_index, sticky="nsew",

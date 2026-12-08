@@ -945,3 +945,23 @@ class SingleInstanceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PopupCompactTests(unittest.TestCase):
+    """창이 화면보다 길 때 섹션 줄 수를 줄이고 가린 만큼을 '외 N건'에 더한다."""
+
+    def test_lines_trimmed_and_existing_tail_added(self) -> None:
+        from tray_client.src.attendance_popup import _compact_rows_lines
+        rows, lines = _compact_rows_lines([], ["a", "b", "c", "d", "외 4건"], 3)
+        self.assertEqual(rows, [])
+        self.assertEqual(lines, ["a", "b", "c", "외 5건"])
+
+    def test_table_rows_trimmed(self) -> None:
+        from tray_client.src.attendance_popup import _compact_rows_lines
+        rows, lines = _compact_rows_lines([{"name": str(i)} for i in range(8)], ["외 2건"], 1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(lines, ["외 9건"])
+
+    def test_short_lists_untouched(self) -> None:
+        from tray_client.src.attendance_popup import _compact_rows_lines
+        self.assertEqual(_compact_rows_lines([], ["a"], 3), ([], ["a"]))

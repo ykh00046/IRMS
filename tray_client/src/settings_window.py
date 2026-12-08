@@ -94,11 +94,14 @@ class SettingsWindow:
 
         row = self._section(pad, row, "저울 연동")
         row = self._check(pad, row, "저울 연동 사용 (저울 있는 PC에서만)", self._scale_var)
+        # 상태 글이 길면(포트·기종·속도) 버튼을 밀어냈다 — 상태는 한 줄, 버튼은 다음 줄.
         self._scale_status = tk.Label(
-            pad, text=self._app.scale.status_line(), bg=_BG, fg=_TEXT, font=(_FONT, 10), anchor="w"
+            pad, text=self._app.scale.status_line(), bg=_BG, fg=_TEXT, font=(_FONT, 10),
+            anchor="w", justify="left", wraplength=320,
         )
-        self._scale_status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        self._button(pad, "다시 연결", self._reconnect).grid(row=row, column=2, sticky="e", pady=(2, 0))
+        self._scale_status.grid(row=row, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        row += 1
+        self._button(pad, "다시 연결", self._reconnect).grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))
         row += 1
 
         row = self._section(pad, row, "일반")
