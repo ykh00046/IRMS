@@ -2852,11 +2852,14 @@
 
     // 기준 자재 값이 '변경'된 경우(빈 값이 아니던 상태에서 다른 값으로) 다른 자재 실측값이
     // 하나라도 있으면 경고 후 비기준 자재 실측값·편차 표시를 모두 지운다.
+    // 단, 증량 중에는 지우지 않는다 — 증량 뒤 기준 자재를 더 넣는 것은 증량이 요구한
+    // 정상 동작이고, 이미 넣은 자재는 빼낼 수 없다(지우면 다시 계량을 강요하게 된다).
     const prev = state.prevAnchorActual;
     const hadPrev = prev !== "" && prev !== null;
     const nowHas = anchorActualNum !== null;
     const changed = hadPrev && nowHas && String(prev) !== String(anchorActual);
-    if (changed) {
+    const rescaleTarget = anchorRescaleTarget();
+    if (changed && rescaleTarget === null) {
       const othersHaveActual = state.items.some((it, i) => i !== ai && it.actual_amount !== "");
       if (othersHaveActual) {
         notify("기준 자재 값이 변경되어 나머지 자재를 다시 계량해야 합니다", "warn");
@@ -2871,7 +2874,14 @@
     }
 
     // 이론량·총량 재산출 — anchorActual 이 0 이하/빈이면 computeAnchorTheory 가 null 배열 반환.
-    const { theoryAmounts, total } = computeAnchorTheory(state.items, ai, anchorActualNum === null ? 0 : anchorActualNum);
+    // 증량 중이면 기준 자재 목표 = max(실측, 증량 목표). 실측만 쓰면 증량을 적용한 직후
+    // 이 재산출이 이론량·총량을 증량 전 값으로 되돌려, 증량은 기록되는데 화면은 그대로이고
+    // 기준 자재 추가분 안내도 사라졌다(CSPB26120601, 2026-12-06 실사고).
+    let anchorBase = anchorActualNum === null ? 0 : anchorActualNum;
+    if (anchorActualNum !== null && rescaleTarget !== null && rescaleTarget > anchorBase) {
+      anchorBase = rescaleTarget;
+    }
+    const { theoryAmounts, total } = computeAnchorTheory(state.items, ai, anchorBase);
     const anchorEntered = theoryAmounts.some((t) => t !== null);
     state.items.forEach((it, i) => { it.theory_amount = theoryAmounts[i]; });
 
@@ -2894,9 +2904,33 @@
     // 각 행 편차 표시 갱신(기준 자재는 항상 '-')
     state.items.forEach((_, i) => updateRowVar(i));
     state.prevAnchorActual = anchorActual;
+    // 증량 중이면 추가분 배지를 다시 그린다 — 기준 자재를 더 넣을 때마다 남은 양이 줄어든다.
+    if (state.rescaleActive) renderAddBadges();
     updateTotals();
     updateLotPreview();
     updateInputGuide();
+  }
+
+  // 증량으로 정해진 기준 자재 목표(g). 증량이 없으면 null.
+  // rescalePlan 이 기준 행 목표를 round(비율 × 새 총량, 2) 로 내므로 같은 산술로 되살린다 —
+  // 상태를 따로 두지 않아 임시 저장 복구(rescaleTotalG 만 보관)에서도 그대로 맞는다.
+  function anchorRescaleTarget() {
+    if (!hasAnchor()) return null;
+    const t = Number(state.rescaleTotalG) || 0;
+    if (!(t > 0)) return null;
+    const r = Number(state.items[state.anchorIndex] && state.items[state.anchorIndex].ratio);
+    if (!(r > 0)) return null;
+    return Math.round((r / 100) * t * 100) / 100;
+  }
+
+  // 기준 자재가 증량 목표에 못 미친 양(g). 허용 편차 이내면 0.
+  function anchorRescaleShortfall() {
+    const target = anchorRescaleTarget();
+    if (target === null) return 0;
+    const it = state.items[state.anchorIndex];
+    const actual = it && it.actual_amount !== "" ? Number(it.actual_amount) : 0;
+    const short = Math.round((target - (Number.isFinite(actual) ? actual : 0)) * 100) / 100;
+    return short > state.toleranceG + 1e-9 ? short : 0;
   }
 
   // 같은 행·같은 값 중복 경고 억제 — Enter 로 계량을 마치면 keydown 경고 직후
@@ -4098,6 +4132,7 @@
     if (state.items.some((it, i) =>
       i !== state.anchorIndex && !varianceVerdict(Number(it.actual_amount), it.theory_amount, state.toleranceG).within
     )) return false;
+    if (anchorRescaleShortfall() > 0) return false;  // 증량 후 기준 자재 추가분이 남음
     if (!state.testMode && state.current.recipe.use_reactor && !$("blend-reactor").value) return false;
     if (!(Number($("blend-total").value) > 0)) return false;
     if (!lockedWorkerName()) return false;
@@ -4366,6 +4401,16 @@
       err.textContent = varianceBlockMessage(badVarianceNames(bad), tol);
       err.hidden = false;
       notify(`허용 편차 ±${fmt(tol, 2)}g 초과 · 저장할 수 없습니다.`, "error");
+      return;
+    }
+    // 증량했는데 기준 자재를 목표까지 넣지 않았다 — 기준 자재는 편차 검사에서 빠지므로
+    // 여기서 따로 막는다(서버는 기준 실측으로 다시 산출해 나머지 자재 초과로 거절한다).
+    const anchorShort = noWeighOn() ? 0 : anchorRescaleShortfall();
+    if (anchorShort > 0) {
+      const anchorName = state.items[ai].material_name;
+      err.textContent = `증량 추가분이 남았습니다. ${anchorName} +${fmt(anchorShort, dp())} g 더 넣으세요.`;
+      err.hidden = false;
+      notify(`증량 추가분이 남아 저장할 수 없습니다. ${anchorName} +${fmt(anchorShort, dp())} g`, "error");
       return;
     }
     // 자재 LOT 필수 — 실제량을 넣은 행은 LOT 도 반드시 입력. 앞 단계 기록에 없는 LOT 를
