@@ -72,3 +72,18 @@ def test_brand_font_files_are_shipped():
     spec = (Path(__file__).resolve().parents[1] / "tray_client" / "build" / "irms_notice.spec").read_text(encoding="utf-8")
     for name in (*fonts.FONT_FILES, "Pretendard-LICENSE.txt"):
         assert name in spec
+
+
+def test_status_line_lists_every_scale():
+    """두 대 중 한 대가 끊겨도 트레이 상태에서 보이게 — 저울마다 상태를 적는다."""
+    service = svc.ScaleService(logging.getLogger("test"))
+    service._server = object()  # running 으로 보이게
+    mk = lambda **kw: type("S", (), kw)()
+    service._scales = [
+        mk(name="GX", port="COM4", yielding=False),
+        mk(name="XP", port=None, yielding=True),
+        mk(name="CAS", port=None, yielding=False),
+    ]
+    assert service.status_line() == "저울: GX COM4, XP 양보 중, CAS 연결 안 됨"
+    service._server = None
+    service._scales = []

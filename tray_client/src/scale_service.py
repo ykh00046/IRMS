@@ -69,13 +69,19 @@ class ScaleService:
             return "저울: 사용 불가(pyserial 미설치)"
         if not self.running:
             return "저울: 꺼짐"
-        connected = [s for s in self._scales if getattr(s, "port", None)]
         if not self._scales:
             return "저울: 켜짐(설정 없음)"
-        if not connected:
-            return "저울: 켜짐(연결 안 됨)"
-        names = ", ".join(f"{s.name}:{s.port}" for s in connected)
-        return f"저울: {names}"
+        # 저울마다 상태를 적는다. 종전엔 연결된 것만 보여, 두 대 중 한 대가 끊겨도
+        # 트레이에선 알 수 없었다(배합 화면도 한 대라도 붙어 있으면 '연결됨'으로 본다).
+        parts = []
+        for s in self._scales:
+            if getattr(s, "yielding", False):
+                parts.append(f"{s.name} 양보 중")
+            elif getattr(s, "port", None):
+                parts.append(f"{s.name} {s.port}")
+            else:
+                parts.append(f"{s.name} 연결 안 됨")
+        return "저울: " + ", ".join(parts)
 
     def reconnect(self) -> None:
         """연결 안 된 저울을 다시 연결 시도(백그라운드)."""

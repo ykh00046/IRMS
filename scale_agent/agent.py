@@ -67,6 +67,10 @@ DEFAULT_CONFIG = {
     # 이 프로세스들이 실행 중이면 포트를 양보(자동 해제), 종료되면 자동 재연결.
     # 예: ["LabX.exe", "BalanceLink.exe"] — 같은 저울을 쓰는 기존 프로그램 exe 이름.
     "yield_to": [],
+    # 질의 없이 PRINT 만 받는 수신 전용 모드. null 이면 프로토콜로 정한다(CAS+포트 지정이면 자동).
+    # Mettler 를 '프린터' 출력으로 설정해 SI 질의에 답하지 않는 경우 true 로 둔다.
+    # (2026-12-08: 이 키가 기본값 목록에 없어 단일 설정 형식에선 '모르는 항목'으로 버려졌다.)
+    "passive": None,
 }
 
 # 프로토콜별 통신 기본값 + 질의 명령 (config 에서 개별 항목을 지정하면 그 값이 우선)
@@ -515,6 +519,7 @@ class Scale:
         # 겹치면 같은 포트를 두 번 열다 한쪽이 '사용 중'으로 실패했다.
         self._connect_lock = threading.Lock()
         self._missing_checks = 0     # 포트가 장치 목록에서 사라진 연속 확인 횟수
+        self._last_fail_log = ""     # 질의형 연결 실패 로그 — 같은 문장은 3초마다 되풀이하지 않는다
         self._last_presence_check = 0.0
         # 질의 대기자
         self._expect_q = False
@@ -661,7 +666,15 @@ class Scale:
             if port is not None:
                 self._missing_checks = 0
                 self._last_presence_check = time.time()
+                self._last_fail_log = ""
             return port
+
+    def _log_fail(self, message: str) -> None:
+        """질의형(A&D·Mettler) 재연결 실패 로그. 저울이 꺼져 있으면 3초마다 같은 줄이
+        쌓여 agent.log 가 수백 KB 로 불었다 — 바뀔 때만 남긴다(연결되면 초기화)."""
+        if message != self._last_fail_log:
+            self._last_fail_log = message
+            log(message)
 
     def _connect_unlocked(self) -> str | None:
         """설정 포트 또는 자동 탐지로 저울 연결. 성공 시 포트명.
@@ -738,9 +751,9 @@ class Scale:
                 except Exception as exc:  # noqa: BLE001 - 포트 자체를 못 연 경우
                     msg = str(exc)
                     if "denied" in msg.lower() or "액세스" in msg or "PermissionError" in msg:
-                        log(f"[{self.name}] {port} 열기 실패 — 다른 프로그램이 포트 사용 중입니다.")
+                        self._log_fail(f"[{self.name}] {port} 열기 실패 — 다른 프로그램이 포트 사용 중입니다.")
                     elif fixed_port:
-                        log(f"[{self.name}] {port} 열기 실패: {msg[:120]}")
+                        self._log_fail(f"[{self.name}] {port} 열기 실패: {msg[:120]}")
                     break  # 이 포트는 못 여니 다른 조합 시도 무의미
                 if ser is not None:
                     if (baud, bits, parity) != combos[0]:
@@ -770,7 +783,8 @@ class Scale:
                             "저울 설정에서 주변기기=Host 인지 확인하세요. (시도: "
                             + ", ".join(tried) + ")")
                 else:
-                    log(f"[{self.name}] {port} 열림, 그러나 응답 없음 (시도: {', '.join(tried)}).")
+                    self._log_fail(f"[{self.name}] {port} 열림, 그러나 응답 없음 (시도: {', '.join(tried)}). "
+                                   "저울 전원·케이블을 확인하세요. 연결되면 자동으로 잡습니다.")
         return None
 
     # ── 기존 프로그램 공존: 프로세스 감지 → 포트 자동 양보/복귀 ──

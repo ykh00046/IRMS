@@ -675,3 +675,28 @@ def test_exclusive_server_refuses_second_listener():
             ExclusiveHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     finally:
         first.server_close()
+
+
+def test_flat_config_keeps_passive_flag(tmp_path, monkeypatch):
+    """단일 설정 형식의 "passive": true 가 '모르는 항목'으로 버려지던 결함(2026-12-08)."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"protocol": "mt-sics", "port": "COM5", "passive": True}), encoding="utf-8")
+    monkeypatch.setattr(scale_agent_module, "config_path", lambda: path)
+    logged = []
+    monkeypatch.setattr(scale_agent_module, "log", lambda m: logged.append(m))
+    entry = scale_entries(load_config())[0]
+    assert entry["passive"] is True
+    assert not any("모르는 항목" in m for m in logged)
+
+
+def test_probe_failure_log_not_repeated(monkeypatch):
+    """질의형 저울이 꺼져 있으면 3초마다 같은 실패 줄이 쌓였다 — 바뀔 때만 남긴다."""
+    logged = []
+    monkeypatch.setattr(scale_agent_module, "log", lambda m: logged.append(m))
+    scale = Scale({"protocol": "and", "port": "COM9", "name": "GX"}, EventBus(), set())
+    _quiet_reader(scale)
+    for _ in range(3):
+        scale._log_fail("[GX] COM9 열림, 그러나 응답 없음")
+    assert len(logged) == 1
+    scale._log_fail("[GX] COM9 열기 실패 — 다른 프로그램이 포트 사용 중입니다.")
+    assert len(logged) == 2
