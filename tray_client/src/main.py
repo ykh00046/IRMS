@@ -487,6 +487,8 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
         return
+    from .fonts import enable_dpi_awareness
+    enable_dpi_awareness()
     TrayApp().run()
 
 

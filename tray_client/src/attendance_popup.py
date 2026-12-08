@@ -31,7 +31,9 @@ FS_FOOT = 9        # 바닥글(확인 시각)만
 POPUP_MAX_NAMES = 3
 POPUP_MAX_ROWS = 8
 POPUP_MAX_LOTS = 5
-POPUP_WIDTH = 560
+# 창 폭은 알림 종류와 관계없이 하나(배율 100% 기준 px). 종전엔 내용에 맞춰 폭이 제각각이라
+# 알림마다 창 크기가 달라 어색했다(2026-12-08). 긴 줄은 이 폭 안에서 줄을 바꾼다.
+POPUP_WIDTH = 460
 POPUP_MARGIN_X = 24
 POPUP_MARGIN_Y = 24
 QUEUE_POLL_MS = 100
@@ -435,6 +437,7 @@ class AttendanceAlertPopupManager:
         # 창이 화면보다 길면 섹션마다 줄 수를 줄여 다시 그린다(배율 150% 노트북 등에서
         # 세 종류가 겹치면 닫기 버튼이 화면 밖으로 나갔다, 2026-12-08).
         self._compact = 0  # 0=그대로, 아니면 섹션당 최대 줄 수
+        self._scale = 1.0  # 화면 배율(96 DPI 대비) — 폭·줄바꿈 폭을 맞춘다
 
     def start(self) -> None:
         if tk is None:
@@ -480,6 +483,7 @@ class AttendanceAlertPopupManager:
             # 웹 BRM 과 같은 글꼴. 위젯을 만들기 전에 바꿔야 팝업·설정 창 모두에 적용된다.
             global FONT
             FONT = fonts.load_brand_font(root)
+            self._scale = fonts.dpi_scale(root)
             from . import settings_window
             settings_window._FONT = FONT
             root.after(QUEUE_POLL_MS, self._drain_queue)
@@ -528,7 +532,7 @@ class AttendanceAlertPopupManager:
         window.configure(bg=BORDER_STRONG)
         window.protocol("WM_DELETE_WINDOW", self._dismiss)
         window.bind("<Escape>", lambda _e: self._dismiss())
-        body = tk.Frame(window, bg=PANEL_BG, padx=20, pady=16)
+        body = tk.Frame(window, bg=PANEL_BG, padx=self._px(20), pady=self._px(16))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         self._body = body
         self._window = window
@@ -585,7 +589,8 @@ class AttendanceAlertPopupManager:
         self._build_footer(order)
 
         self._window.update_idletasks()
-        width = self._window.winfo_reqwidth()
+        # 폭은 고정(내용이 그보다 넓을 때만 넓힌다), 높이는 내용대로.
+        width = max(self._px(POPUP_WIDTH), self._window.winfo_reqwidth())
         height = self._window.winfo_reqheight()
         screen_width = self._window.winfo_screenwidth()
         screen_height = self._window.winfo_screenheight()
@@ -596,7 +601,7 @@ class AttendanceAlertPopupManager:
         else:
             x = max(0, screen_width - width - POPUP_MARGIN_X)
             y = max(0, screen_height - height - POPUP_MARGIN_Y)
-        self._window.geometry(f"+{x}+{y}")
+        self._window.geometry(f"{width}x{height}+{x}+{y}")
         self._window.deiconify()
         self._window.lift()
 
@@ -644,7 +649,7 @@ class AttendanceAlertPopupManager:
         if payload.guide and self._compact != COMPACT_LEVELS[-1]:
             tk.Label(
                 section, text=payload.guide, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
-                anchor="w", justify="left", wraplength=POPUP_WIDTH - 40,
+                anchor="w", justify="left", wraplength=self._wrap(),
             ).pack(fill="x", anchor="w", pady=(6, 0))
         rows, lines = payload.table_rows, payload.lines
         if self._compact:
@@ -652,6 +657,13 @@ class AttendanceAlertPopupManager:
         if rows:
             self._render_table(section, rows)
         self._render_lines(section, lines)
+
+    def _px(self, n: int) -> int:
+        return int(round(n * self._scale))
+
+    def _wrap(self) -> int:
+        # 본문 좌우 여백(20px씩)과 테두리를 뺀 폭.
+        return self._px(POPUP_WIDTH) - self._px(20) * 2 - self._px(8)
 
     def _make_draggable(self, widget: Any) -> None:
         """제목줄을 끌어 창을 옮긴다 — 제목 표시줄이 없는 창이라 배합 화면의 저장 버튼
@@ -726,7 +738,7 @@ class AttendanceAlertPopupManager:
         for line in lines:
             tk.Label(
                 box, text=line, bg=PANEL_BG, fg=PANEL_TEXT, font=(FONT, FS_BODY),
-                anchor="w", justify="left", wraplength=POPUP_WIDTH - 40,
+                anchor="w", justify="left", wraplength=self._wrap(),
             ).pack(fill="x", anchor="w", pady=1)
 
     def _build_footer(self, order: list[str]) -> None:

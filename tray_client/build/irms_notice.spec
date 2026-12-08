@@ -24,8 +24,7 @@ a = Analysis(
         (str(ASSETS / "icon.ico"), "assets"),
         (str(ASSETS / "ding.wav"), "assets"),
         # 웹 BRM 과 같은 글꼴(Pretendard, SIL OFL 1.1) — 앱 안에서만 불러 쓴다(src/fonts.py).
-        (str(ASSETS / "fonts" / "Pretendard-Regular.otf"), "assets/fonts"),
-        (str(ASSETS / "fonts" / "Pretendard-Bold.otf"), "assets/fonts"),
+        (str(ASSETS / "fonts" / "PretendardVariable.ttf"), "assets/fonts"),
         (str(ASSETS / "fonts" / "Pretendard-LICENSE.txt"), "assets/fonts"),
     ],
     hiddenimports=[
