@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import logging
+import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 # scale_agent 는 저장소 루트의 형제 패키지다. 개발 실행(tray_client/run.py) 시
@@ -55,6 +57,10 @@ class ScaleService:
         self._server: "ExclusiveHTTPServer | None" = None
         self._thread: threading.Thread | None = None
         self._scales: list = []
+        # 8787 을 다른 프로그램(옛 IRMS-Scale 단독 실행본 등)이 쥐고 있어 못 켰는가.
+        # 트레이가 이걸 보고 알림을 띄우고, 포트가 풀리면 다시 켠다.
+        self.port_held = False
+        self.http_port = 8787
 
     @property
     def available(self) -> bool:
@@ -82,6 +88,56 @@ class ScaleService:
             else:
                 parts.append(f"{s.name} 연결 안 됨")
         return "저울: " + ", ".join(parts)
+
+    def problems(self, now: float | None = None) -> list[dict]:
+        """현장에 알릴 저울 문제. key 는 같은 알림을 되풀이하지 않는 데 쓴다."""
+        now = time.time() if now is None else now
+        found: list[dict] = []
+        if self.port_held and not self.running:
+            found.append({
+                "key": "port-held",
+                "title": "저울 기능 꺼짐",
+                "summary": "다른 저울 프로그램이 이미 켜져 있습니다.",
+                "lines": [
+                    "작업 관리자에서 IRMS-Scale.exe를 끝내 주세요.",
+                    "끝내면 2분 안에 저울 기능이 저절로 켜집니다.",
+                ],
+            })
+        for s in list(self._scales):
+            try:
+                n = s.recent_drops(600, now)
+            except Exception:  # noqa: BLE001 - 옛 Scale 등
+                continue
+            if n >= 3:
+                found.append({
+                    "key": f"flap:{s.name}",
+                    "title": "저울 연결 불안정",
+                    "summary": f"저울 연결이 10분 동안 {n}번 끊겼습니다.",
+                    "lines": [
+                        f"저울: {s.name} {getattr(s, 'port', None) or self._config_port(s)}".rstrip(),
+                        "USB 케이블과 저울 전원을 확인해 주세요.",
+                        "계속되면 담당자에게 알려 주세요.",
+                    ],
+                })
+        return found
+
+    @staticmethod
+    def _config_port(scale) -> str:
+        cfg = getattr(scale, "_config", None) or {}
+        return str(cfg.get("port") or "")
+
+    def http_port_free(self) -> bool:
+        """8787 을 지금 잡을 수 있는가(다시 켜기 전에 저울 포트를 건드리지 않고 본다)."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind(("127.0.0.1", self.http_port))
+            return True
+        except OSError:
+            return False
+        finally:
+            sock.close()
 
     def reconnect(self) -> None:
         """연결 안 된 저울을 다시 연결 시도(백그라운드)."""
@@ -120,6 +176,7 @@ class ScaleService:
                     "scale %s %s", s.name, f"connected: {port}" if port else "not found (retry on demand)"
                 )
             http_port = int(config.get("http_port") or 8787)
+            self.http_port = http_port
             try:
                 self._server = ExclusiveHTTPServer(
                     ("127.0.0.1", http_port), build_handler(self._scales, bus)
@@ -130,7 +187,9 @@ class ScaleService:
                 self._logger.warning(
                     "scale HTTP port %d is held by another program (old IRMS-Scale?): %s", http_port, exc
                 )
+                self.port_held = True
                 raise
+            self.port_held = False
             self._thread = threading.Thread(
                 target=self._server.serve_forever, name="scale-http", daemon=True
             )
@@ -146,6 +205,7 @@ class ScaleService:
 
     def stop(self) -> None:
         with self._lifecycle:
+            self.port_held = False  # 사용자가 끈 것 — 다시 켜기 대상이 아니다
             self._stop_locked()
 
     def _stop_locked(self) -> None:

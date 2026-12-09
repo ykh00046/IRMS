@@ -521,6 +521,12 @@ class Scale:
         self._missing_checks = 0     # 포트가 장치 목록에서 사라진 연속 확인 횟수
         self._last_fail_log = ""     # 질의형 연결 실패 로그 — 같은 문장은 3초마다 되풀이하지 않는다
         self._last_presence_check = 0.0
+        # 장치 목록 확인이 이 PC 에서 믿을 만한가. 목록에 안 잡히는 USB 변환기 드라이버면
+        # 멀쩡한 연결을 20초마다 놓게 된다 — 한 번 겪으면 이 저울은 확인을 끈다.
+        self._presence_check_off = False
+        self._missing_drop_port: str | None = None  # 목록에서 사라져 놓은 포트(재연결 때 판정)
+        # 실제로 끊긴 시각들(끄기·양보 제외). 트레이가 '자주 끊김' 알림에 쓴다.
+        self.drop_times: deque = deque(maxlen=20)
         # 질의 대기자
         self._expect_q = False
         self._q_result: dict | None = None
@@ -667,7 +673,23 @@ class Scale:
                 self._missing_checks = 0
                 self._last_presence_check = time.time()
                 self._last_fail_log = ""
+                self._judge_presence_check(port)
             return port
+
+    def _judge_presence_check(self, port: str) -> None:
+        """목록에서 사라졌다며 놓은 포트가 그대로 다시 열렸는데 여전히 목록에 없으면,
+        이 PC 의 변환기 드라이버는 목록에 안 잡히는 것이다. 그 저울은 확인을 끈다."""
+        dropped, self._missing_drop_port = self._missing_drop_port, None
+        if dropped != port or list_ports is None:
+            return
+        try:
+            present = {p.device for p in list_ports.comports()}
+        except Exception:  # noqa: BLE001
+            return
+        if port not in present:
+            self._presence_check_off = True
+            log(f"[{self.name}] {port} 는 장치 목록에 안 잡히지만 정상으로 열립니다. "
+                "이 저울은 장치 목록 확인을 끕니다.")
 
     def _log_fail(self, message: str) -> None:
         """질의형(A&D·Mettler) 재연결 실패 로그. 저울이 꺼져 있으면 3초마다 같은 줄이
@@ -896,6 +918,7 @@ class Scale:
         except Exception as exc:  # noqa: BLE001 - 케이블 분리·절전 복귀 등
             if self._serial is ser:  # 끄기(close)로 닫힌 게 아니면 원인을 남긴다
                 log(f"[{self.name}] {self.port} 연결 끊김({str(exc)[:100]}). 3초마다 다시 연결합니다.")
+                self.drop_times.append(time.time())
                 self._drop_connection()
             return
         for line in lines:
@@ -906,7 +929,7 @@ class Scale:
         """USB 변환기를 뽑았다 꽂거나 절전에서 깨면, 읽기 오류 없이 낡은 연결이 남아
         아무것도 안 들어오는 경우가 있다. 10초마다 포트가 장치 목록에 있는지 보고,
         두 번 연속 없으면 연결을 놓아 재연결이 돌게 한다."""
-        if list_ports is None or not self.port:
+        if list_ports is None or not self.port or self._presence_check_off:
             return
         now = time.time()
         if now - self._last_presence_check < 10:
@@ -923,6 +946,8 @@ class Scale:
         if self._missing_checks >= 2:
             log(f"[{self.name}] {self.port} 가 장치 목록에서 사라졌습니다. 연결을 놓고 다시 찾습니다.")
             self._missing_checks = 0
+            self._missing_drop_port = self.port
+            self.drop_times.append(now)
             self._drop_connection()
 
     def _consume_line(self, line: bytes) -> None:
@@ -953,6 +978,11 @@ class Scale:
                 reason = "과부하" if frame.get("overload") else "불안정(U) 표시"
                 log(f"[{self.name}] 수신했지만 사용하지 않음 — {reason}: {bytes(line)!r}")
         self._handle_frame(frame)
+
+    def recent_drops(self, window_s: float = 600.0, now: float | None = None) -> int:
+        """최근 window_s 초 안에 실제로 끊긴 횟수."""
+        now = time.time() if now is None else now
+        return sum(1 for t in list(self.drop_times) if now - t <= window_s)
 
     def close(self) -> None:
         """리더/양보 스레드를 멈추고 포트를 반납한다(통합 앱에서 저울 끄기 시 사용)."""

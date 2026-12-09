@@ -633,6 +633,50 @@ def test_port_present_keeps_connection(monkeypatch):
     assert scale.port == "COM3"
 
 
+
+def _missing_twice(scale):
+    for _ in range(2):
+        scale._last_presence_check = 0
+        scale._check_port_present()
+
+
+def test_unlisted_port_that_reopens_turns_presence_check_off(monkeypatch):
+    """장치 목록에 안 잡히는 변환기 드라이버면 20초마다 멀쩡한 연결을 놓았다.
+    놓은 포트가 그대로 다시 열리는데도 목록에 없으면 그 저울은 확인을 끈다."""
+    import scale_agent.agent as agent
+    scale = _make_cas_scale(monkeypatch)
+    scale.connect()
+    monkeypatch.setattr(agent, "list_ports", type("L", (), {"comports": staticmethod(lambda: [])}))
+    _missing_twice(scale)
+    assert scale.port is None
+    assert scale.connect() == "COM3"
+    assert scale._presence_check_off
+    _missing_twice(scale)
+    assert scale.port == "COM3", "확인을 끈 뒤엔 더 놓지 않는다"
+    assert scale.recent_drops() == 1
+
+
+def test_port_that_comes_back_listed_keeps_presence_check(monkeypatch):
+    """진짜로 뽑았다 꽂은 경우(다시 목록에 나타남)는 확인을 계속한다."""
+    import scale_agent.agent as agent
+    scale = _make_cas_scale(monkeypatch)
+    scale.connect()
+    listed = []
+    dev = type("P", (), {"device": "COM3"})()
+    monkeypatch.setattr(agent, "list_ports", type("L", (), {"comports": staticmethod(lambda: list(listed))}))
+    _missing_twice(scale)
+    listed.append(dev)
+    assert scale.connect() == "COM3"
+    assert not scale._presence_check_off
+
+
+def test_recent_drops_counts_only_window():
+    scale = Scale.__new__(Scale)
+    from collections import deque
+    scale.drop_times = deque([50.0, 500.0, 650.0, 690.0], maxlen=20)
+    assert scale.recent_drops(600, now=700.0) == 3
+
+
 def test_events_carry_time_boot_and_status():
     """배합 화면이 재시작(boot)·오래된 PRINT(at)·연결 상태(ok)를 /events 하나로 안다."""
     import io as _io

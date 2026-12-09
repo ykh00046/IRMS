@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -64,6 +65,10 @@ APP_TITLE = "IRMS 현장 도우미"
 TRAY_TITLE = f"{APP_TITLE} v{__version__}"
 # 서버 주소 저장 시 연결 확인용(짧게 — 설정 저장을 오래 붙잡지 않는다).
 SERVER_CHECK_TIMEOUT_SECONDS = 3
+# 저울 상태 확인 주기·같은 알림 간격·포트 점유 시 다시 켜기 간격(초).
+SCALE_WATCH_INTERVAL_S = 30
+SCALE_NOTICE_REPEAT_S = 3600
+SCALE_RETRY_INTERVAL_S = 120
 
 
 def asset_path(name: str) -> Path:
@@ -157,6 +162,9 @@ class TrayApp:
         )
         # 저울은 포트·HTTP 서버를 잡으므로 토글 시 실제 start/stop 한다.
         self.scale = ScaleService(self.logger)
+        self._scale_watch_stop = threading.Event()
+        self._scale_notice_at: dict[str, float] = {}
+        self._scale_retry_at = 0.0
         # 흩어진 토글/버튼을 모은 단일 설정 창(팝업 UI 스레드에서 생성).
         self.settings = SettingsWindow(self)
 
@@ -180,6 +188,7 @@ class TrayApp:
         self.rescale_poller.start()
         if self.config.scale_enabled:
             self.scale.start()
+        threading.Thread(target=self._scale_watch_loop, name="scale-watch", daemon=True).start()
 
         self._icon = pystray.Icon(
             "irms_field",
@@ -195,6 +204,7 @@ class TrayApp:
             self.alert_poller.stop()
             self.viscosity_poller.stop()
             self.rescale_poller.stop()
+            self._scale_watch_stop.set()
             self.scale.stop()
 
     # ── 알림 on/off 상태 ─────────────────────────────────────────
@@ -336,6 +346,37 @@ class TrayApp:
             return
         self.logger.info("server check ok: %s", url)
         self._show_info_popup("서버 연결 확인됨", "서버에 연결했습니다.", [server_url])
+
+    # ── 저울 상태 감시 ───────────────────────────────────────────
+    def _scale_watch_loop(self) -> None:
+        while not self._scale_watch_stop.wait(SCALE_WATCH_INTERVAL_S):
+            try:
+                self.check_scale_health()
+            except Exception as exc:  # noqa: BLE001 - 감시가 앱을 죽이지 않는다
+                self.logger.warning("scale watch failed: %s", exc)
+
+    def check_scale_health(self, now: float | None = None) -> None:
+        """저울이 자주 끊기거나 다른 프로그램 때문에 못 켜졌으면 알린다(같은 알림은 1시간에 한 번).
+        포트를 쥔 프로그램이 끝나면 저울 기능을 다시 켠다."""
+        now = time.time() if now is None else now
+        if not self.config.scale_enabled:
+            return
+        if (
+            self.scale.port_held
+            and not self.scale.running
+            and now - self._scale_retry_at >= SCALE_RETRY_INTERVAL_S
+        ):
+            self._scale_retry_at = now
+            if self.scale.http_port_free():
+                ok = self.scale.start()
+                self.logger.info("scale restart after port freed: %s", "ok" if ok else "failed")
+        for problem in self.scale.problems(now):
+            last = self._scale_notice_at.get(problem["key"])
+            if last is not None and now - last < SCALE_NOTICE_REPEAT_S:
+                continue
+            self._scale_notice_at[problem["key"]] = now
+            self.logger.warning("scale notice: %s", problem["summary"])
+            self._show_info_popup(problem["title"], problem["summary"], problem["lines"])
 
     def _show_info_popup(self, title: str, summary: str, lines: list[str] | None = None) -> None:
         """안내 팝업 — 팝업 매니저의 큐를 거치므로 어느 스레드에서 불러도 안전하다."""
