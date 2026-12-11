@@ -103,6 +103,8 @@ document.addEventListener("DOMContentLoaded", () => {
       ["material_code_cleared", "품목코드 해제"],
       ["material_created", "자재 등록"],
       ["material_deleted", "자재 삭제"],
+      ["erp_new_code_ignored", "ERP 새 품목 무시"],
+      ["erp_new_code_unignored", "ERP 새 품목 되돌리기"],
       ["recipe_product_code_set", "반제품 코드 지정"],
       ["material_loss_comp_set", "품목 로스 보정 지정"],
       ["recipes_exported", "레시피 전체 내보내기"],

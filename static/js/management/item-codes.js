@@ -161,6 +161,8 @@
       } catch (_e) {
         /* 색인 실패는 조용히 — 아래 표는 정상 동작 */
       }
+      // 자재·코드가 바뀐 뒤마다 불린다 — ERP 새 품목 목록(erp-new-codes.js)이 이걸 듣고 다시 읽는다.
+      document.dispatchEvent(new CustomEvent("irms:materials-changed"));
     }
 
     async function quickAssign() {
@@ -768,6 +770,7 @@
           IRMS.notify("폐기된 품목코드입니다. ERP 현행 코드가 맞는지 확인하세요.", "warn");
         }
         await refresh();
+        document.dispatchEvent(new CustomEvent("irms:materials-changed"));
         // BOM 편집기 자재 색인 갱신 — fire-and-forget(실패해도 패널 동작엔 영향 없음).
         if (ctx.refreshMaterials) ctx.refreshMaterials().catch(() => {});
       } catch (err) {

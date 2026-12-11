@@ -22,7 +22,7 @@
 {% block heading %}{{ "품목코드" if can_manage else "자재 LOT" }}{% endblock %}
 
 {% block styles %}
-    <link rel="stylesheet" href="/static/css/management.css?v=20261012a" />
+    <link rel="stylesheet" href="/static/css/management.css?v=20261211a" />
     <link rel="stylesheet" href="/static/css/material_lots.css?v=20260910a" />
 {% endblock %}
 
@@ -39,6 +39,35 @@
             <p class="panel-notice">품목코드 지정·수정은 <strong>책임자</strong>만 할 수 있습니다. 자재 LOT 조회는 로그인 없이 됩니다.</p>
           </section>
           {% else %}
+          {# ERP 새 품목 · ERP 재고 파일에 나왔는데 마스터·자재 어디에도 없는 원재료 코드(2026-12-11).
+             [등록]은 아래 빠른 지정 바를 채워 주기만 한다. 이름 확인과 등록은 사람이 한다.
+             목록이 비고 무시한 것도 없으면 패널째 숨는다. #}
+          <section class="panel" id="erp-new-panel" hidden>
+            <div class="panel-head-row">
+              <h3 class="panel-title">ERP 새 품목</h3>
+              <span class="muted small" id="erp-new-file"></span>
+            </div>
+            <div id="erp-new-list">
+              <p class="panel-notice">레시피에 쓸 품목은 [등록], 안 쓸 품목은 [무시]하세요.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>품목코드</th><th>ERP 품목명</th><th class="num">LOT</th><th class="num">재고</th><th>작업</th></tr>
+                  </thead>
+                  <tbody id="erp-new-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <details class="erp-new-ignored" id="erp-new-ignored" hidden>
+              <summary>무시한 품목 <span id="erp-new-ignored-count">0</span>건</summary>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>품목코드</th><th>ERP 품목명</th><th>무시한 사람 · 시각</th><th>작업</th></tr></thead>
+                  <tbody id="erp-new-ignored-body"></tbody>
+                </table>
+              </div>
+            </details>
+          </section>
           <section class="panel">
             <h3 class="panel-title">품목코드 지정</h3>
             <p class="panel-subtitle">자재별 ERP 품목코드를 지정·해제합니다. 위 입력칸 또는 아래 표의 행에서 입력합니다.</p>
@@ -221,7 +250,8 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="/static/js/management/item-codes.js?v=20260910a"></script>
+    <script src="/static/js/erp-new-codes.js?v=20261211a"></script>
+    <script src="/static/js/management/item-codes.js?v=20261211a"></script>
     <script src="/static/js/material_lots.js?v=20260910a"></script>
     <script src="/static/js/materials.js?v=20260929a"></script>
 {% endblock %}

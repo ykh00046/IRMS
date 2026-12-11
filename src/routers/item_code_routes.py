@@ -11,6 +11,8 @@ ERP 품목코드 도입(item-code P1~P6) 이후 운영자가 코드를 확인·�
 
 엔드포인트:
     GET  /item-codes/master            마스터 검색(자재/반제품 코드 제안)
+    GET  /item-codes/erp-new           ERP 새 품목(재고 파일에 있는데 마스터·자재에 없는 원재료)
+    POST /item-codes/erp-new/ignore    ERP 새 품목 무시 · DELETE .../ignore/{code} 되돌리기
     GET  /item-codes/materials         자재 목록(코드 지정 화면용)
     PUT  /materials/{material_id}/code 자재 코드 지정/해제
     PUT  /recipes/{recipe_id}/product-code  반제품 코드 지정/해제(체인 전체)
@@ -32,6 +34,7 @@ from ..db import get_connection, normalize_token, utc_now_text, write_audit_log
 # 원자재 코드 계열 — ERP 일일 재고 엑셀은 원재료 전용이라 이 계열만 LOT 검사 대상.
 # code_kind 판정에서도 같은 기준으로 원자재(raw) 를 가린다.
 from ..services.erp_lot_service import RAW_MATERIAL_CODE_PREFIXES
+from ..services import erp_new_code_service
 
 # 품목코드 형식 — 자재·반제품 모두 영문 1~2자 접두 + 영숫자(사용자 확인 2026-07-21).
 #  · 자재(materials.code): 본래 영문 2자(AC0101) 였으나, 반제품(PB/B0020 등)이 자재로
@@ -331,6 +334,66 @@ def create_item_code_router() -> APIRouter:
     # ------------------------------------------------------------------
     # A2. GET /item-codes/materials — 자재 목록(코드 지정 화면용)
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # A1b. ERP 새 품목 — 재고 파일에 나왔는데 마스터·자재 어디에도 없는 원재료 코드.
+    #      등록은 화면의 빠른 지정 바(POST /materials · PUT /materials/{id}/code)가 한다.
+    # ------------------------------------------------------------------
+    @router.get("/item-codes/erp-new")
+    def list_erp_new_codes(
+        current_user: dict[str, Any] = Depends(require_access_level("manager")),
+    ) -> dict[str, Any]:
+        with get_connection() as connection:
+            return erp_new_code_service.list_new_codes(connection)
+
+    @router.post("/item-codes/erp-new/ignore")
+    def ignore_erp_new_code(
+        body: dict[str, Any],
+        current_user: dict[str, Any] = Depends(require_access_level("manager")),
+    ) -> dict[str, Any]:
+        code = str(body.get("code") or "").strip().upper()
+        if not _PRODUCT_CODE_PATTERN.match(code):
+            raise HTTPException(status_code=400, detail="품목코드 형식이 아닙니다.")
+        name = str(body.get("name") or "").strip()[:200] or None
+        with get_connection() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO erp_new_code_ignores (code, name, ignored_at, ignored_by) "
+                "VALUES (?, ?, ?, ?)",
+                (code, name, utc_now_text(), current_user.get("display_name")),
+            )
+            write_audit_log(
+                connection,
+                action="erp_new_code_ignored",
+                actor=current_user,
+                target_type="item_code",
+                target_id=code,
+                target_label=name or code,
+            )
+            connection.commit()
+        return {"status": "ok", "code": code}
+
+    @router.delete("/item-codes/erp-new/ignore/{code}")
+    def unignore_erp_new_code(
+        code: str,
+        current_user: dict[str, Any] = Depends(require_access_level("manager")),
+    ) -> dict[str, Any]:
+        key = code.strip().upper()
+        with get_connection() as connection:
+            removed = connection.execute(
+                "DELETE FROM erp_new_code_ignores WHERE code = ?", (key,)
+            ).rowcount
+            if not removed:
+                raise HTTPException(status_code=404, detail="무시한 코드가 아닙니다.")
+            write_audit_log(
+                connection,
+                action="erp_new_code_unignored",
+                actor=current_user,
+                target_type="item_code",
+                target_id=key,
+                target_label=key,
+            )
+            connection.commit()
+        return {"status": "ok", "code": key}
+
     @router.get("/item-codes/materials")
     def list_materials_for_codes(
         uncoded: str | None = Query(default=None),

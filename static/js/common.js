@@ -83,6 +83,26 @@
     .catch(() => {});
 })();
 
+// ── ERP 새 품목 배너(책임자 화면 전용, 2026-12-11) ──────────────────────────
+// ERP 재고 파일에 나왔는데 품목 마스터·자재 어디에도 없는 원재료 코드가 있으면 건수를 띄운다.
+// 누르면 자재 관리의 등록 목록으로 간다. 그 화면에서는 패널이 이미 보이므로 띄우지 않는다.
+(function () {
+  "use strict";
+  const banner = document.getElementById("erp-new-banner");
+  if (!banner || window.location.pathname === "/materials") return;
+  fetch("/api/item-codes/erp-new", { credentials: "same-origin" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const items = (data && Array.isArray(data.items)) ? data.items : [];
+      if (!items.length) return;
+      const first = items[0];
+      const more = items.length > 1 ? ` 외 ${items.length - 1}건` : "";
+      banner.textContent = `ERP 새 품목 ${items.length}건 · ${first.code} ${first.name || ""}${more} · 자재 관리에서 등록`;
+      banner.hidden = false;
+    })
+    .catch(() => {});
+})();
+
 // ── 원재료·코드 감시 배너(Recipe-Intake · 책임자 화면 전용) ──────────────────
 // 배너 자리는 책임자에게만 렌더된다. 확인할 항목이 있으면 첫 항목과 건수를, 하루 넘게
 // 갱신이 없으면 '감시 결과 오래됨'을 띄운다. 조용하면 아무것도 보이지 않는다.
@@ -119,9 +139,13 @@
       banner.hidden = false;
       // 확인 필요 항목을 먼저, 나머지는 받은 순서대로.
       const rows = action.concat(items.filter((i) => !i.action_needed));
+      // 신규 원재료 후보는 코드가 정해져 있어 자재 관리 빠른 지정 바로 바로 보낸다.
+      const codeCell = (i) => (i.code && i.kind === "신규 원재료 후보"
+        ? `<a href="/materials?assign=${encodeURIComponent(i.code)}" title="자재 관리에서 등록">${esc(i.code)}</a>`
+        : esc(i.code));
       document.getElementById("rw-modal-body").innerHTML = rows.length
         ? rows.map((i) => `<tr class="${i.action_needed ? "rw-action" : ""}">`
-            + `<td>${esc(i.kind)}</td><td class="rw-code">${esc(i.code)}</td>`
+            + `<td>${esc(i.kind)}</td><td class="rw-code">${codeCell(i)}</td>`
             + `<td>${esc(i.name)}</td><td>${esc(i.detail)}</td></tr>`).join("")
         : '<tr><td colspan="4">확인할 항목이 없습니다.</td></tr>';
       document.getElementById("rw-modal-sub").textContent =

@@ -896,6 +896,10 @@
 /* 품목코드 빠른 지정·검색 — 공용 .input 이 width:100% 라 입력칸이 한 줄씩
    차지해 세로로 쌓였다. 한 줄에 나란히 놓는다. */
 .codes-quick-assign { justify-content: flex-start; }
+/* ERP 새 품목(자재 관리) */
+#erp-new-panel .code-value { font-family: var(--font-mono); }
+.erp-new-ignored { margin-top: var(--space-3); }
+.erp-new-ignored summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; margin-bottom: var(--space-2); }
 #tab-codes .filter-bar .input { width: auto; flex: 1 1 16rem; min-width: 11rem; }
 #tab-codes .filter-bar .btn { flex: 0 0 auto; }
 

@@ -1053,6 +1053,19 @@ def apply_schema_migrations(connection: sqlite3.Connection) -> None:
         """
     )
 
+    # ERP 새 품목 중 레시피에 안 쓰는 것(2026-12-11). 자재 관리의 'ERP 새 품목' 목록에서
+    # [무시]한 코드 — 목록·배너에서 빠진다. 행을 지우면 되돌아온다.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS erp_new_code_ignores (
+            code TEXT PRIMARY KEY COLLATE NOCASE,
+            name TEXT,
+            ignored_at TEXT NOT NULL,
+            ignored_by TEXT
+        )
+        """
+    )
+
     # 양산대응 배합 사용량(2026-10-28). 메신저 레시피 이미지에서 Recipe-Intake 가 만든 일일 장부를
     # 받아 둔다. 배합 기록(blend_records)과 섞지 않는다 — 반제품제조 불출량(material-usage)은 불변.
     # 입구는 (source, 기간) 단위로 통째로 바꿔 넣는다(멱등). 설계: Recipe-Intake docs/2026-10-28-…design.md

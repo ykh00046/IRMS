@@ -1582,6 +1582,7 @@ tr:hover td.sticky-right {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+a.rw-banner { text-decoration: none; box-sizing: border-box; }
 .rw-banner.is-stale {
   background: var(--bg-surface-200);
   border-color: var(--border-strong);

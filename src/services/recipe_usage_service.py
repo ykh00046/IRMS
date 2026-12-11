@@ -15,8 +15,21 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..db import utc_now_text
+from . import erp_new_code_service
 
 DEFAULT_SOURCE = "recipe-intake"
+
+
+def _unknown_codes(codes: set[str], connection: sqlite3.Connection) -> list[str]:
+    """장부 코드 중 ERP 가 모르는 것 — 재고 대시보드가 '재고에서 차감 안 됨'으로 알린다.
+
+    ERP 기준은 ERP 에서 가져온 마스터 행과 최신 ERP 재고 파일이다. 화면에서 수동 등록한 마스터 행은
+    뺀다(입고 전 신규 원재료는 BRM 에 등록돼 있어도 ERP 에는 아직 없다)."""
+    codes = {str(c).strip() for c in codes if c and str(c).strip()}
+    if not codes:
+        return []
+    known = erp_new_code_service.erp_known_codes(connection)
+    return sorted(c for c in codes if c.upper() not in known)
 
 
 def replace_snapshot(
@@ -30,17 +43,7 @@ def replace_snapshot(
     client_ip: str | None,
 ) -> dict[str, Any]:
     """rows: {day, material, item_code, used_g, batch_g, lines, images} — 검증은 라우터(Pydantic)가 끝낸 상태."""
-    codes = sorted({r["item_code"] for r in rows if r.get("item_code")})
-    known: set[str] = set()
-    if codes:
-        marks = ",".join("?" * len(codes))
-        known = {
-            row["code"]
-            for row in connection.execute(
-                f"SELECT code FROM item_code_master WHERE code IN ({marks})", codes
-            )
-        }
-    unknown = [c for c in codes if c not in known]
+    unknown = _unknown_codes({r["item_code"] for r in rows if r.get("item_code")}, connection)
     total = round(sum(r["used_g"] for r in rows), 3)
     with connection:
         cur = connection.execute(
@@ -134,7 +137,14 @@ def import_status(connection: sqlite3.Connection, *, source: str = DEFAULT_SOURC
     if row is None:
         return {"source": source, "received": False, "health": health}
     out = dict(row)
-    out["unknown_codes"] = json.loads(out["unknown_codes"] or "[]")
+    # 받을 때 계산해 둔 값은 그 뒤 ERP 에 코드가 생겨도 남는다. 지금 장부 기준으로 다시 맞춘다.
+    current = {
+        r[0] for r in connection.execute(
+            "SELECT DISTINCT item_code FROM recipe_usage_daily WHERE source = ? AND item_code IS NOT NULL",
+            (source,),
+        )
+    }
+    out["unknown_codes"] = _unknown_codes(current, connection)
     out["received"] = True
     out["health"] = health
     return out
