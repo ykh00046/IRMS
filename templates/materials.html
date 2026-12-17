@@ -58,6 +58,18 @@
                 </table>
               </div>
             </div>
+            {# 재고에는 있는데 자재로 등록한 적 없는 품목(마스터에는 있음). 이름을 손으로 치지 않고
+               골라 등록한다. 소모품이 섞여 많으므로 접어 둔다(2026-12-17). #}
+            <details class="erp-new-ignored" id="erp-unreg" hidden>
+              <summary>ERP 재고에 있는 미등록 품목 <span id="erp-unreg-count">0</span>건</summary>
+              <p class="panel-notice">배합에 쓸 품목만 [등록]하세요. 이름과 코드는 ERP 재고 파일에서 그대로 가져옵니다.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>품목코드</th><th>ERP 품목명</th><th class="num">LOT</th><th class="num">재고</th><th>작업</th></tr></thead>
+                  <tbody id="erp-unreg-body"></tbody>
+                </table>
+              </div>
+            </details>
             <details class="erp-new-ignored" id="erp-new-ignored" hidden>
               <summary>무시한 품목 <span id="erp-new-ignored-count">0</span>건</summary>
               <div class="table-wrap">
@@ -250,7 +262,7 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="/static/js/erp-new-codes.js?v=20261211a"></script>
+    <script src="/static/js/erp-new-codes.js?v=20261217a"></script>
     <script src="/static/js/management/item-codes.js?v=20261217a"></script>
     <script src="/static/js/material_lots.js?v=20260910a"></script>
     <script src="/static/js/materials.js?v=20260929a"></script>

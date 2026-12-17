@@ -2,6 +2,7 @@
  * ERP 새 품목 — 자재 관리 품목코드 탭 맨 위 패널(책임자 전용, 2026-12-11).
  *
  * ERP 재고 파일에 나왔는데 품목 마스터·자재 어디에도 없는 원재료 코드를 보여 준다.
+ * 마스터에는 있지만 자재로 등록한 적 없는 코드는 접힌 '미등록 품목'에 따로 보여 준다(2026-12-17).
  *   [등록] 아래 빠른 지정 바에 ERP 품목명과 코드를 채우고 이름 칸에 커서를 둔다.
  *          이름을 확인·수정한 뒤 [지정]을 누르는 것은 사람이다(이름 추측 없음).
  *   [무시] 레시피에 안 쓰는 품목. 접힌 '무시한 품목'에서 되돌릴 수 있다.
@@ -45,8 +46,9 @@
     if (!panel) return;
     const items = (data && data.items) || [];
     const ignored = (data && data.ignored) || [];
-    lastItems = items;
-    panel.hidden = !items.length && !ignored.length;
+    const unreg = (data && data.unregistered) || [];
+    lastItems = items.concat(unreg);
+    panel.hidden = !items.length && !ignored.length && !unreg.length;
     if (panel.hidden) return;
 
     document.getElementById("erp-new-file").textContent = data.file_name ? `기준 ${data.file_name}` : "";
@@ -62,6 +64,23 @@
           <button class="btn btn-sm erp-new-ignore" type="button">무시</button>
         </td>
       </tr>`).join("");
+
+    const unregBox = document.getElementById("erp-unreg");
+    if (unregBox) {
+      unregBox.hidden = !unreg.length;
+      document.getElementById("erp-unreg-count").textContent = String(unreg.length);
+      document.getElementById("erp-unreg-body").innerHTML = unreg.map((i) => `
+      <tr data-code="${esc(i.code)}">
+        <td class="code-cell"><span class="code-value">${esc(i.code)}</span></td>
+        <td>${esc(i.name)}</td>
+        <td class="num">${esc(i.lots)}</td>
+        <td class="num">${num(i.stock)}</td>
+        <td class="action-cell">
+          <button class="btn btn-sm accent erp-new-assign" type="button">등록</button>
+          <button class="btn btn-sm erp-new-ignore" type="button">무시</button>
+        </td>
+      </tr>`).join("");
+    }
 
     const box = document.getElementById("erp-new-ignored");
     box.hidden = !ignored.length;

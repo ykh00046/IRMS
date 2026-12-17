@@ -41,7 +41,12 @@ def ignored_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def list_new_codes(connection: sqlite3.Connection) -> dict[str, Any]:
-    """{found, file_name, file_date, items:[{code,name,lots,stock}], ignored:[...]}.
+    """{found, file_name, file_date, items:[{code,name,lots,stock}], unregistered:[...], ignored:[...]}.
+
+    items = 마스터·자재 어디에도 없는 코드(새 품목 · 배너가 세는 것).
+    unregistered = 마스터에는 있지만 어느 자재도 갖지 않은 코드(2026-12-17, AC0089 사례).
+    재고에 있는 품목을 이름을 손으로 치지 않고 골라 등록하게 하려고 같이 내보낸다. 소모품이
+    섞여 수가 많으므로 화면은 접어서 보여 주고 배너는 세지 않는다.
 
     파일이 없거나 읽기 실패면 items 는 빈 목록(fail-open — 배너가 헛경보를 내지 않는다)."""
     summary = erp_lot_service.latest_file_summary()
@@ -52,30 +57,33 @@ def list_new_codes(connection: sqlite3.Connection) -> dict[str, Any]:
         "file_date": summary["file_date"],
         "read_ok": False,
         "items": [],
+        "unregistered": [],
         "ignored": ignored,
     }
     data = erp_lot_service.load_lots()
     if data is None:
         return out
     out["read_ok"] = True
-    known = (
-        _upper_set(connection, "SELECT code FROM item_code_master")
-        | _upper_set(connection, "SELECT code FROM materials")
+    in_master = _upper_set(connection, "SELECT code FROM item_code_master")
+    handled = (
+        _upper_set(connection, "SELECT code FROM materials")
         | {str(r["code"]).upper() for r in ignored}
     )
     items = []
+    unregistered = []
     for code, entry in data["lots"].items():
         key = code.strip().upper()
-        if not key.startswith(erp_lot_service.RAW_MATERIAL_CODE_PREFIXES) or key in known:
+        if not key.startswith(erp_lot_service.RAW_MATERIAL_CODE_PREFIXES) or key in handled:
             continue
         lots = entry.get("lots") or {}
-        items.append({
+        (unregistered if key in in_master else items).append({
             "code": key,
             "name": entry.get("name") or "",
             "lots": len(lots),
             "stock": round(sum(float(v.get("stock") or 0) for v in lots.values()), 3),
         })
     out["items"] = sorted(items, key=lambda i: i["code"])
+    out["unregistered"] = sorted(unregistered, key=lambda i: i["code"])
     return out
 
 

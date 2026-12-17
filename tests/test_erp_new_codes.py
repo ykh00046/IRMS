@@ -117,12 +117,18 @@ def test_lists_only_unknown_raw_codes_and_drops_them_once_handled(_erp_dir, made
     assert body["file_name"] == "ERP_2026-12-10.xlsx" and body["read_ok"]
     mine = [i for i in body["items"] if i["code"] in made]
     assert mine == [{"code": new, "name": "NEW ITEM", "lots": 2, "stock": 7.5}]
+    # 마스터에는 있지만 자재가 없는 코드는 따로 나온다(재고 품목명 그대로). 자재가 가진 코드·무시한 코드는 없다.
+    assert [i for i in body["unregistered"] if i["code"] in made] == [
+        {"code": in_master, "name": "IN MASTER", "lots": 1, "stock": 1.0}]
     assert ignored in {r["code"] for r in body["ignored"]}
 
     # 화면 빠른 지정 바와 같은 경로로 등록하면 빠진다.
     res = client.post("/api/materials", json={"name": f"new-{new}", "code": new}, headers=h)
     assert res.status_code == 200, res.text
     assert new not in {i["code"] for i in client.get("/api/item-codes/erp-new").json()["items"]}
+    res = client.post("/api/materials", json={"name": f"im-{in_master}", "code": in_master}, headers=h)
+    assert res.status_code == 200, res.text
+    assert in_master not in {i["code"] for i in client.get("/api/item-codes/erp-new").json()["unregistered"]}
 
     # 되돌리면 다시 나온다.
     assert client.delete(f"/api/item-codes/erp-new/ignore/{ignored}", headers=h).status_code == 200
