@@ -39,6 +39,8 @@
 
     // 맨 위 빠른 지정용 자재명→id 색인(datalist 원본). 필터와 무관하게 전체를 담는다.
     let matNameToId = {};
+    // 자재가 이미 가진 코드(대문자, 숨긴 자재 포함) · 마스터 제안에서 뺄 때 쓴다.
+    let matCodes = new Set();
 
     function includeInactive() {
       const cb = document.getElementById("codes-include-inactive");
@@ -75,6 +77,7 @@
         if (!items.length) {
           dom.codesBody.innerHTML =
             '<tr><td colspan="5"><div class="empty-state">조건에 맞는 자재가 없습니다.</div></td></tr>';
+          await offerMasterHits(filters);
           return;
         }
         dom.codesBody.innerHTML = items
@@ -136,6 +139,76 @@
       }
     }
 
+    // 검색 결과가 비었을 때 ERP 품목 마스터를 찾아 준다(2026-12-17, AC0089 사례).
+    // 마스터에는 있는데 자재로 등록한 적 없는 품목은 'ERP 새 품목'에도(마스터에 있으니 새 품목이
+    // 아님) 이 표에도(자재가 아님) 안 나와서, 검색하면 "없습니다"로 끝나는 막다른 길이었다.
+    // [등록]은 위 빠른 지정 바를 채우기만 한다. 이름 확인과 [지정]은 사람이 한다.
+    async function offerMasterHits(filters) {
+      const q = filters.q;
+      // 분류·코드 없음 필터가 걸려 있으면 "없다"가 필터 때문일 수 있어 제안하지 않는다.
+      if (!q || filters.uncoded || filters.kind) return;
+      const stale = () => !dom.codesSearch || dom.codesSearch.value.trim() !== q;
+      try {
+        // 숨긴(사용 안 함) 자재에 있으면 새로 등록하라고 권하지 않고 그쪽을 알려 준다.
+        if (!filters.include_inactive) {
+          const hidden = await IRMS._core.request("/item-codes/materials", {
+            query: { q, include_inactive: "1" },
+          });
+          if (stale()) return;
+          if ((hidden.items || []).length) {
+            dom.codesBody.innerHTML =
+              '<tr><td colspan="5"><div class="empty-state">'
+              + "'사용 안 함'으로 숨긴 자재에 있습니다. '사용 안 함 포함'을 켜세요."
+              + "</div></td></tr>";
+            return;
+          }
+        }
+        const data = await IRMS._core.request("/item-codes/master", {
+          query: { q, kind: "material" },
+        });
+        if (stale()) return;
+        const hits = (data.items || []).filter(
+          // 다른 이름의 자재가 이미 가진 코드는 뺀다(등록하면 코드 충돌).
+          (r) => !matCodes.has(String(r.code || "").toUpperCase()),
+        );
+        if (!hits.length) return;
+        dom.codesBody.innerHTML =
+          // 빈 상태 그림은 쓰지 않는다 · 키가 커서 아래 제안 행이 화면 밖으로 밀린다.
+          '<tr><td colspan="5">'
+          + "등록된 자재에는 없습니다. ERP 품목 마스터에 있는 품목이면 [등록]을 누르세요."
+          + "</td></tr>"
+          + hits
+            .map((r) => {
+              const retired = r.status === "retired" ? ' <span class="muted">폐기</span>' : "";
+              return `
+              <tr class="master-hit-row" data-code="${IRMS.escapeHtml(r.code)}" data-name="${IRMS.escapeHtml(r.name || "")}">
+                <td class="name-cell">${IRMS.escapeHtml(r.name || "")}${retired}</td>
+                <td class="code-cell"><span class="code-value">${IRMS.escapeHtml(r.code)}</span></td>
+                <td class="kind-cell"><span class="muted">자재 미등록</span></td>
+                <td class="losscomp-cell"></td>
+                <td class="action-cell"><button class="btn btn-sm accent master-register-btn" type="button">등록</button></td>
+              </tr>`;
+            })
+            .join("");
+        dom.codesBody.querySelectorAll(".master-register-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const row = btn.closest(".master-hit-row");
+            const nameEl = document.getElementById("codes-quick-name");
+            const codeEl = document.getElementById("codes-quick-code");
+            if (!row || !nameEl || !codeEl) return;
+            nameEl.value = row.dataset.name || "";
+            codeEl.value = row.dataset.code || "";
+            nameEl.scrollIntoView({ block: "center", behavior: "smooth" });
+            nameEl.focus();
+            nameEl.select();
+            IRMS.notify(`${row.dataset.code} · 자재명을 확인하고 [지정]을 누르세요.`, "info");
+          });
+        });
+      } catch (_e) {
+        /* 제안 실패는 조용히 · '없습니다' 안내는 그대로 남는다 */
+      }
+    }
+
     // 맨 위 빠른 지정 — 전체 자재를 한 번 불러 datalist(자재명)와 이름→id 색인을 채운다.
     // 필터("코드 없음만")와 무관하게 전체를 담아, 이미 코드가 있는 자재도 위에서 수정 가능.
     async function loadMaterialIndex() {
@@ -149,8 +222,10 @@
         });
         const items = data.items || [];
         matNameToId = {};
+        matCodes = new Set();
         items.forEach((m) => {
           matNameToId[String(m.name).trim().toLowerCase()] = m.id;
+          if (m.code) matCodes.add(String(m.code).toUpperCase());
         });
         if (dl) {
           dl.innerHTML = items
