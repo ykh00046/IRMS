@@ -1,203 +1,136 @@
-# IRMS 현장 도우미 (Field Helper — 알림 + 저울)
+# IRMS 현장 도우미 (알림 + 저울)
 
-현장 PC에 상주하는 하나의 Windows 작업표시줄 프로그램으로, 두 기능을 담습니다.
-트레이 메뉴에서 **각 기능을 켜고 끌 수 있고, 그 설정은 재부팅해도 유지**됩니다.
+현장 PC의 작업표시줄에 떠 있는 Windows 프로그램입니다. 하는 일은 두 가지입니다.
 
-1. **알림**(기본 켜짐): 해당 월에 **미처리 근태 이상(출퇴근 누락, 지각, 조퇴)**이
-   남아 있으면 정해진 시각(09:00, 13:00, 16:00)에 조용한 팝업으로 알리고,
-   **점도 입력 리마인더**(오늘 점도가 밀린 반제품)도 팝업합니다.
-2. **저울 연동**(기본 꺼짐): 저울(CAS CBX-22KH · A&D GX · Mettler XP)을 로컬 HTTP(`127.0.0.1:8787`)로
-   배합 화면에 연결합니다. **저울이 연결된 PC에서만 켜서** 쓰면 되고, 나머지 PC는 알림만 씁니다.
-   기종별 케이블·저울 메뉴·config 예시·문제 해결은 [`scale_agent/README.md`](../scale_agent/README.md).
+1. **알림**(기본 켜짐): 근태 미처리, 점도 미측정, 증량·수기 입력 미확인을 소리 없는 창으로 알립니다.
+2. **저울 연동**(기본 꺼짐): 저울 값을 같은 PC의 배합 화면에 보냅니다. 저울이 연결된 PC에서만 켭니다.
+   기종별 케이블·저울 메뉴·설정·문제 해결은 [`scale_agent/README.md`](../scale_agent/README.md)에 있습니다.
 
-- 대상 OS: Windows 10 / 11 (64bit)
-- 서버: 내부망 IRMS 호스팅 서버 (기본값 `http://192.168.11.194:9000`)
-- 방향성: 알림은 **수신 전용**(로그인 없음, 내부망만). 저울은 **로컬 전용**(같은 PC의 브라우저만).
-- 기능 기본값: **알림 켜짐 / 저울 꺼짐**. 각 토글은 `%APPDATA%\IRMS-Notice\config.json` 에 저장.
-- 구 개별 프로그램(근태 트레이 + 저울 에이전트)을 하나로 통합한 버전입니다.
-  저울 에이전트(`scale_agent`)는 이 앱으로 대체되며, 통합 앱이 부팅 시 구
-  자동 실행 항목(IRMS-Scale)을 정리합니다.
-
-> 점도 알림 **대상 반제품 선택은 웹이 소유**합니다 — IRMS 웹 `/viscosity`
-> 반제품 설정의 "매일 점도 측정 알림 대상" 체크(remind_daily). 트레이는
-> 서버에 "오늘 밀린 대상"을 물어보기만 하며 로컬에 품목을 저장하지 않습니다.
-
-> 단체 공지 TTS 기능은 PyInstaller + SAPI 환경 편차로 안정적인 동작을 보장하기
-> 어려워 2.0.0에서 완전히 제거했습니다. 관리자가 IRMS 웹의 공지방에 글을
-> 남기는 기능 자체는 그대로 살아있어 기록·열람 용도로 사용 가능합니다.
+- 대상: Windows 10 / 11 (64bit)
+- 서버: 내부망 IRMS 서버 (기본값 `http://192.168.11.194:9000`)
+- 현재 버전은 [`src/version.py`](src/version.py)가 정합니다. 설치된 버전은 트레이 아이콘에 마우스를 올리거나 설정 창 오른쪽 아래에서 봅니다.
 
 ---
 
-## 1. 최종 사용자 가이드 (현장 PC)
+## 1. 현장 사용
 
 ### 설치
 
-1. 관리자가 배포한 `IRMS-Notice-Setup-3.1.5.exe` 더블클릭
-2. Windows가 "알 수 없는 게시자" 경고를 띄우면 **"추가 정보" → "실행"**
-3. 한국어 설치 마법사에서 **다음 → 다음 → 설치**
-4. "Windows 시작 시 자동 실행" 체크(기본)
-5. 설치 완료 → 작업표시줄 오른쪽 아래 **IRMS 아이콘**이 뜨면 정상
+1. `IRMS-Notice-Setup-<버전>.exe`를 더블클릭합니다. 이전 버전 위에 그대로 덮어씁니다.
+2. "알 수 없는 게시자" 경고가 뜨면 **추가 정보 → 실행**을 누릅니다.
+3. **다음 → 다음 → 설치**를 누릅니다. "Windows 시작 시 자동 실행"은 켜 둡니다.
+4. 작업표시줄 오른쪽 아래에 아이콘이 뜨면 끝입니다. 안 보이면 ▲(숨겨진 아이콘)를 눌러 봅니다.
 
-### 사용
+제거는 제어판의 프로그램 추가/제거에서 합니다.
 
-설정은 트레이 메뉴에 버튼을 늘리지 않고 **"설정…" 창 하나**에 모여 있습니다. 현장에서 실수로
-바뀌지 않도록 **더블클릭 단축은 없고**, **우클릭 메뉴 맨 아래 "설정…"**으로만 엽니다(숨김은 아님).
-자주 쓰는 동작만 위에 남겼습니다.
+### 알림 종류
 
-**트레이 메뉴** (우클릭)
+| 알림 | 언제 뜨나 | 어떻게 없애나 |
+|------|-----------|----------------|
+| 근태 미처리 | 알림 시각마다, 이번 달 미처리 근태가 있으면 | 근태를 처리합니다 |
+| 점도 미측정 | 알림 시각마다, 배합 다음 날부터 측정하지 않은 LOT이 있으면 | 점도를 등록하거나 측정 불가로 기록합니다 |
+| 증량·수기 입력 미확인 | 10분마다 확인. 새 기록은 바로, 같은 목록은 1시간마다 | 책임자가 배합 기록에서 확인합니다 |
+
+- 알림 시각의 기본값은 **01, 09, 13, 16, 21시**이고 설정 창에서 PC마다 바꿀 수 있습니다.
+- 여러 종류가 겹치면 한 창에 함께 나옵니다.
+- 한 종류가 모두 해결되면 다음 확인 때 떠 있던 창에서도 빠집니다(증량은 10분 안, 근태·점도는 다음 알림 시각).
+- 알림 시각에서 30분이 넘게 지난 뒤 켜면 그 시각의 알림은 건너뜁니다.
+- 공용 PC에 뜨는 창이라 근태 내용은 "출/퇴근 미타각"과 "근태 이상" 두 가지로만 보입니다. 자세한 사유는 근태 화면에서 봅니다.
+- 점도 알림 대상은 웹 점도 화면의 반제품 설정(매일 알림 대상)에서 고릅니다.
+
+### 트레이 메뉴 (우클릭)
 
 | 메뉴 | 설명 |
 |------|------|
-| 홈 화면 열기 | 기본 브라우저로 IRMS 홈(런처) 열기 — 근태·반제품 제조·점도는 여기서 이동 |
-| 현장 알림 오늘만 끄기 / 켜기 | 오늘 하루만 알림 팝업을 안 보이게. **자정에 자동 복귀** |
-| 근태 알림 바로 확인 / 점도 알림 바로 확인 | 지금 상태를 즉시 조회해 팝업 표시 |
-| **설정…** | 설정 창 열기(아래). 눈에 덜 띄게 **맨 아래**에 둠 |
-| 종료 | 프로그램 완전 종료 (PC 재부팅 시 다시 실행됨) |
+| 홈 화면 열기 | 브라우저로 IRMS 홈을 엽니다 |
+| 근태·점도 알림 N시까지 끄기 | 다음 교대(07시 또는 19시)까지 끕니다. 그 뒤 저절로 켜집니다. **증량 알림은 이 메뉴로 꺼지지 않습니다** |
+| 근태 / 점도 / 증량 알림 바로 확인 | 지금 상태를 바로 조회합니다. 알림이 없거나 서버에 연결하지 못해도 결과를 알려 줍니다 |
+| 설정… | 설정 창을 엽니다 |
+| 종료 | 프로그램을 끕니다. PC를 다시 켜면 실행됩니다 |
 
-**설정 창** (한 번 바꾸면 재부팅해도 유지)
+### 설정 창
+
+바꾼 값은 재부팅해도 유지됩니다.
 
 | 항목 | 설명 |
 |------|------|
-| 근태 알림 받기 / 점도 알림 받기 | **알림 종류별로 따로** 켜고 끄기 (기본 둘 다 켜짐) |
-| 저울 연동 사용 + 상태 + 다시 연결 | 저울 HTTP 브릿지 on/off — **저울 있는 PC에서만** (기본 꺼짐). 상태·재연결도 여기 |
-| 서버 주소 | IRMS 서버 IP 변경 |
-| 부팅 시 자동 실행 | Windows 시작 시 자동 실행 |
-| 로그 폴더 열기 | 문제 발생 시 로그 파일 위치로 이동 |
+| 근태 / 점도 / 증량 확인 알림 받기 | 종류별로 켜고 끕니다 |
+| 알림 시각 | 근태와 점도에 함께 적용됩니다. 24시간제, 쉼표로 구분 |
+| 저울 연동 사용, 다시 연결 | 저울 있는 PC에서만 켭니다. 연결 상태도 여기서 봅니다 |
+| 서버 주소 | 바꾸고 저장하면 연결되는지 바로 확인해 알려 줍니다 |
+| 트레이 토큰 | 서버가 요구할 때만 넣습니다. 보통은 비워 둡니다 |
+| 부팅 시 자동 실행 | Windows와 함께 시작합니다 |
+| 로그 폴더 열기 | 문제가 있을 때 기록 파일을 봅니다 |
 
-### 근태 이상 알림
+### 저울 안내 창
 
-현재 월에 **미처리 출근·퇴근 누락, 지각, 조퇴**가 하나라도 남아 있으면
-매일 **09:00, 13:00, 16:00**에 조용한 근태 팝업이 뜹니다.
+저울 연동을 켠 PC에만 뜹니다. 같은 안내는 1시간에 한 번입니다.
 
-- 제목: `근태 확인 필요`
-- 본문: `김민호 · 전명옥` (3명 초과 시 `외 N명`)
-- 해당 직원이 출근 기록을 보충하거나 ERP에서 처리되면 **다음 슬롯부터 자동으로 빠짐**
-- 같은 이상이 남아 있으면 다음 슬롯(09:00 / 13:00 / 16:00)에도 다시 표시
-- 트레이를 도중에 재시작해도 이미 떴던 슬롯은 다시 띄우지 않음 (30분 그레이스)
-- 귀찮으면 트레이 우클릭 → **"근태 알림 오늘만 끄기"** (자정에 자동 복귀)
-
-### 자주 묻는 질문
-
-- **팝업이 안 떠요** → "근태 알림 바로 확인"으로 실제 이상자 목록을 즉시 조회. 목록이 비어 있으면 팝업이 뜨지 않음.
-- **아이콘이 안 보여요** → 작업표시줄 오른쪽의 ▲(숨겨진 아이콘) 클릭, 없으면 시작 메뉴에서 "IRMS Notice" 실행
-
-### 제거
-
-제어판 → 프로그램 추가/제거 → **IRMS Notice** 선택 → 제거
+- **저울 연결 불안정**: 10분에 3번 이상 끊겼습니다. USB 케이블과 저울 전원을 확인합니다.
+- **저울 기능 꺼짐**: 옛 저울 프로그램이 켜져 있습니다. 작업 관리자에서 `IRMS-Scale.exe`를 끝내면 2분 안에 저절로 켜집니다.
 
 ---
 
-## 2. 관리자: 배포 절차
+## 2. 빌드와 배포
 
-### 2.1 빌드 (1회)
+빌드 PC에는 Python 3.13과 [Inno Setup 6](https://jrsoftware.org/isinfo.php)이 필요합니다.
 
-**필수 소프트웨어** (빌드 PC 1대에만):
-- Python 3.10 이상
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php) (설치 파일 생성용, 무료)
+1. `src/version.py`와 `build/installer.iss`의 버전을 함께 올립니다. 둘이 다르면 시험이 실패합니다.
+2. PowerShell이나 명령 프롬프트에서 실행합니다.
 
 ```bat
 cd tray_client
-pip install -r requirements.txt
-pip install pyinstaller
+py -3.13 -m pip install -r requirements.txt pyinstaller
 build\build.bat
 ```
 
-산출물:
-- `tray_client\dist\IRMS-Notice\` — 실행 파일 폴더 (수동 복사용)
-- `tray_client\build\Output\IRMS-Notice-Setup-3.1.5.exe` — **배포용 설치 파일**
+3. `build\Output\IRMS-Notice-Setup-<버전>.exe`를 현장 PC마다 설치합니다.
 
-### 2.2 현장 PC 7대 설치
-
-1. `IRMS-Notice-Setup-3.1.5.exe`를 USB / 공유 폴더로 복사
-2. 각 PC에서 더블클릭 → 다음 → 다음 → 설치 (이전 버전 위에 덮어쓰기)
-3. 설치 직후 자동 실행됨. 트레이 아이콘 확인
-4. 우클릭 → "근태 알림 바로 확인"으로 실제 이상자 조회와 팝업 동작 확인
-
-### 2.3 서버 주소 변경
-
-서버 IP가 바뀌면 각 PC에서:
-
-1. 트레이 우클릭 → 로그 폴더 열기 (`%APPDATA%\IRMS-Notice\`)
-2. `config.json` 메모장으로 열어 `"server_url"` 값 수정
-3. 트레이 우클릭 → 종료 → 시작 메뉴에서 다시 실행
+- 자동 업데이트는 없습니다. 서버만 바뀌었으면 다시 설치하지 않아도 됩니다.
+- 개발 PC에서 설치 파일이나 빌드한 exe를 실행하면 자동 실행이 등록됩니다.
+- `scale_agent`는 이 프로그램이 불러 쓰는 라이브러리입니다. 단독 설치 파일을 만들지 않습니다.
 
 ---
 
-## 3. 개발자 가이드
-
-### 3.1 프로젝트 구조
+## 3. 개발
 
 ```
-tray_client/
-├── src/
-│   ├── main.py             # pystray 통합 트레이 진입점(알림/저울 토글)
-│   ├── attendance_alerts.py # /api/public/attendance-alerts/month 폴러 (슬롯 스케줄)
-│   ├── viscosity_alerts.py # 점도 입력 리마인더 폴러
-│   ├── schedule.py         # 근태·점도 공통 알림 슬롯(09/13/16시) 로직
-│   ├── attendance_popup.py # 근태/점도 팝업 UI (Tkinter)
-│   ├── scale_service.py    # 저울 연동 서비스(scale_agent 재사용, HTTP start/stop)
-│   ├── settings_window.py  # 단일 설정 창(Tkinter Toplevel) — 알림/저울/서버/자동실행
-│   ├── autostart.py        # 부팅 자동 실행(HKCU Run) + 구 항목 정리
-│   ├── config.py           # %APPDATA% JSON 설정 (server_url + 알림/저울 토글)
-│   ├── logger.py           # 일별 로테이팅 파일 로거
-│   └── assets_gen.py       # 아이콘/wav 런타임 생성
-├── assets/                 # 빌드 시 자동 생성
-├── build/
-│   ├── irms_notice.spec    # PyInstaller 스펙
-│   ├── installer.iss       # Inno Setup 스크립트
-│   └── build.bat           # 원클릭 빌드
-└── requirements.txt
+src/
+├── main.py               # 트레이 메뉴, 알림·저울 조립
+├── attendance_alerts.py  # 근태 확인
+├── viscosity_alerts.py   # 점도 확인
+├── rescale_alerts.py     # 증량·수기 입력 확인
+├── schedule.py           # 알림 시각과 교대 시각
+├── attendance_popup.py   # 알림 창(세 종류 공용, Tkinter)
+├── settings_window.py    # 설정 창
+├── scale_service.py      # 저울 연동 시작·정지(scale_agent 사용)
+├── autostart.py          # 부팅 자동 실행, 옛 IRMS-Scale 항목 정리
+├── config.py             # 설정 파일
+├── fonts.py              # 글꼴과 화면 배율
+├── logger.py             # 로그
+├── version.py            # 버전
+└── assets_gen.py         # 아이콘 생성(빌드 때)
 ```
 
-### 3.2 로컬 실행 (개발 시)
+실행은 `tray_client` 폴더에서 `py -3.13 run.py`, 시험은 저장소 루트에서 합니다.
 
 ```bat
-cd tray_client
-python src\assets_gen.py
-python -m src.main
+py -3.13 -m pytest tests/test_scale_agent.py tests/test_tray_alerts_behaviour.py tests/test_tray_config.py tests/test_tray_installer_script.py tests/test_tray_scale_service.py
 ```
 
-서버가 로컬에 있으면 `%APPDATA%\IRMS-Notice\config.json`의 `server_url`을 `http://127.0.0.1:9000`으로 변경.
+### 서버 API
 
-### 3.3 서버 API (이 클라이언트가 의존)
+| 주소 | 내용 |
+|------|------|
+| `GET /api/public/attendance-alerts/month` | 이번 달 미처리 근태 |
+| `GET /api/public/viscosity-reminders/due` | 측정하지 않은 배합 LOT |
+| `GET /api/public/rescale-alerts` | 책임자 미확인 증량·수기 입력 |
+| `GET /api/version` | 서버 주소를 저장할 때 연결 확인 |
 
-| Endpoint | 설명 |
-|----------|------|
-| `GET /api/public/attendance-alerts/month` | 이번 달 미처리 근태 이상 목록 |
-| `GET /api/public/viscosity-reminders/due` | 오늘 점도 미입력 리마인더 목록 |
+`/api/public/*`는 내부망에서만 열립니다. 서버가 토큰을 요구하도록 설정되면 `X-IRMS-Tray-Token` 헤더가 필요합니다.
 
-내부망 IP만 허용 (`127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). 외부 IP는 403.
+### 파일 위치
 
-### 3.4 설정 파일 스키마
-
-`%APPDATA%\IRMS-Notice\config.json`:
-
-```json
-{
-  "server_url": "http://192.168.11.194:9000"
-}
-```
-
-이전 버전(1.x)에서 사용하던 `muted`, `tts_rate`, `volume`, `last_message_id`, `poll_interval_seconds` 필드는 자동으로 무시됩니다 (config.json은 그대로 두면 됨).
-
-### 3.5 로그
-
-`%APPDATA%\IRMS-Notice\logs\tray.log` (자정 기준 로테이션, 7일 보관)
-
-```
-2026-07-06 09:00:00 | INFO  | starting IRMS 현장 도우미 (server=http://192.168.11.194:9000, attendance=True, viscosity=True, scale=False)
-2026-04-30 09:00:01 | INFO  | attendance popup raised: 근태 확인 필요 / 이번 달 확인이 필요한 인원이 있습니다.
-```
-
-### 3.6 알려진 제약
-
-- Windows 전용 (pystray, pywin32 의존)
-- 코드 서명 없음 → 설치 시 SmartScreen 경고 발생 가능
-- 자동 업데이트 없음 — 새 버전 배포 시 수동 재설치 (덮어쓰기)
-
----
-
-## 4. 문서 링크
-
-- 계획서: [`docs/archive/2026-pdca/01-plan/features/notice-tray-client.plan.md`](../docs/archive/2026-pdca/01-plan/features/notice-tray-client.plan.md)
-- 설계서: [`docs/archive/2026-pdca/02-design/features/notice-tray-client.design.md`](../docs/archive/2026-pdca/02-design/features/notice-tray-client.design.md)
+- 설정: `%APPDATA%\IRMS-Notice\config.json` (항목과 기본값은 `src/config.py`)
+- 로그: `%APPDATA%\IRMS-Notice\logs\tray.log` (날짜별, 7일 보관)
+- 저울 설정과 로그: `%APPDATA%\IRMS-Scale\config.json`, `agent.log`

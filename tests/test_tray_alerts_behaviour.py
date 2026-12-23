@@ -911,6 +911,42 @@ class CombinedPopupTests(unittest.TestCase):
         self.assertEqual(self.confirmed, ["attendance"])
         self.assertEqual(list(mgr._sections), ["viscosity"])  # 다른 종류는 남는다
 
+    def test_resolved_alert_leaves_the_open_window(self) -> None:
+        """해결된 종류는 떠 있던 창에서도 빠지고, 서버 연결 실패로는 빠지지 않는다."""
+        empty = {"count": 0, "items": []}
+        for kind, poller_class in (
+            ("attendance", AttendanceAlertPoller),
+            ("viscosity", ViscosityAlertPoller),
+            ("rescale", RescaleAlertPoller),
+        ):
+            with self.subTest(kind=kind):
+                mgr = self._manager()
+                mgr._sections = {
+                    k: self._payload(k) for k in ("attendance", "viscosity", "rescale")
+                }
+                poller = poller_class(
+                    config=Config(),
+                    present_alert=mgr._show_payload,
+                    is_enabled_getter=lambda: True,
+                    clear_alert=lambda m=mgr, k=kind: m._clear_section(k),
+                )
+                with patch.object(poller, "_poll_once", side_effect=requests.ConnectionError()):
+                    poller._poll_and_notify()
+                self.assertIn(kind, mgr._sections)
+                with patch.object(poller, "_poll_once", return_value=empty):
+                    poller._poll_and_notify()
+                self.assertNotIn(kind, mgr._sections)
+                self.assertEqual(len(mgr._sections), 2)
+
+    def test_app_wires_each_poller_to_clear_its_own_section(self) -> None:
+        with patch.object(tray_main.Config, "load", return_value=Config()):
+            app = tray_main.TrayApp()
+        cleared: list[str] = []
+        app.alert_popup.clear = cleared.append
+        for poller in (app.alert_poller, app.viscosity_poller, app.rescale_poller):
+            poller._clear_alert()
+        self.assertEqual(cleared, ["attendance", "viscosity", "rescale"])
+
     def test_dismiss_clears_all_sections(self) -> None:
         mgr = self._manager()
         mgr._sections = {"attendance": self._payload("attendance"), "viscosity": self._payload("viscosity")}

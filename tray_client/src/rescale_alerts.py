@@ -57,10 +57,12 @@ class RescaleAlertPoller:
         interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
         repeat_same_seconds: int = REPEAT_SAME_SECONDS,
         clock: Callable[[], float] | None = None,
+        clear_alert: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._present_alert = present_alert
         self._is_enabled_getter = is_enabled_getter
+        self._clear_alert = clear_alert or (lambda: None)
         self._interval = max(60, int(interval_seconds))
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run, name="rescale-alert", daemon=True)
@@ -120,6 +122,7 @@ class RescaleAlertPoller:
         count = int(payload.get("count") or len(items))
         if count <= 0:
             self._last_signature = None
+            self._clear_alert()  # 떠 있던 창에서도 지운다
             emit_feedback(on_feedback, FEEDBACK_EMPTY)
             return True
 

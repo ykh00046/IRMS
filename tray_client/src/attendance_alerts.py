@@ -60,10 +60,12 @@ class AttendanceAlertPoller:
         is_enabled_getter: Callable[[], bool],
         interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
         now_provider: Callable[[], _dt.datetime] | None = None,
+        clear_alert: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._present_alert = present_alert
         self._is_enabled_getter = is_enabled_getter
+        self._clear_alert = clear_alert or (lambda: None)
         self._interval = max(60, int(interval_seconds))
         self._now_provider = now_provider or _dt.datetime.now
         self._stop_event = threading.Event()
@@ -167,6 +169,7 @@ class AttendanceAlertPoller:
         items = payload.get("items") or []
         if not items:
             self._last_signature = None
+            self._clear_alert()  # 떠 있던 창에서도 지운다
             self._last_signature_slot = slot_key
             emit_feedback(on_feedback, FEEDBACK_EMPTY)
             return True

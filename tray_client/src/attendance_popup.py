@@ -466,6 +466,11 @@ class AttendanceAlertPopupManager:
             return
         self._queue.put(("show", payload))
 
+    def clear(self, kind: str) -> None:
+        """해결된 종류의 섹션을 떠 있는 창에서 지운다(창이 없으면 아무 일도 없다)."""
+        if self._thread is not None:
+            self._queue.put(("clear", kind))
+
     def run_on_ui(self, fn: Callable[[Any], None]) -> None:
         """Tkinter(UI) 스레드에서 fn(root) 를 실행 — 설정 창 등 부가 창 생성용."""
         self.start()
@@ -505,6 +510,8 @@ class AttendanceAlertPopupManager:
                 break
             if action == "show" and payload is not None:
                 self._show_payload(payload)
+            elif action == "clear":
+                self._clear_section(payload)
             elif action == "call" and callable(payload):
                 try:
                     payload(self._root)
@@ -542,6 +549,14 @@ class AttendanceAlertPopupManager:
         self._sections[payload.action_key] = payload
         self._updated_at = self._now()
         self._render()
+
+    def _clear_section(self, kind: str) -> None:
+        if self._sections.pop(kind, None) is None:
+            return
+        if self._sections:
+            self._render()
+        else:
+            self._dismiss()
 
     def _order(self) -> list[str]:
         order = [k for k in KIND_ORDER if k in self._sections]

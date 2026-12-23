@@ -148,17 +148,20 @@ class TrayApp:
             config=self.config,
             present_alert=self.alert_popup.show,
             is_enabled_getter=self._attendance_active,
+            clear_alert=lambda: self.alert_popup.clear("attendance"),
         )
         self.viscosity_poller = ViscosityAlertPoller(
             config=self.config,
             present_alert=self.alert_popup.show,
             is_enabled_getter=self._viscosity_active,
+            clear_alert=lambda: self.alert_popup.clear("viscosity"),
         )
         # 증량 미확인은 슬롯이 아니라 완만한 주기(기본 10분)로 폴링해, 미확인이 남는 동안 반복 알림.
         self.rescale_poller = RescaleAlertPoller(
             config=self.config,
             present_alert=self.alert_popup.show,
             is_enabled_getter=self._rescale_active,
+            clear_alert=lambda: self.alert_popup.clear("rescale"),
         )
         # 저울은 포트·HTTP 서버를 잡으므로 토글 시 실제 start/stop 한다.
         self.scale = ScaleService(self.logger)
