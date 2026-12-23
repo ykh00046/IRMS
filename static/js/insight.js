@@ -112,12 +112,12 @@
       s.scale_rate === null || s.scale_rate === undefined
         ? metricCard("저울 계량률", "—", "",
           `<span class="muted small">${state.scale_since
-            ? `저울 도입(${esc(state.scale_since)}) 이후 기록 없음`
+            ? `저울 도입(${esc(state.scale_since)}) 이후 저울 대상 기록 없음`
             : "저울 도입일이 설정되지 않았습니다"}</span>`)
         : metricCard("저울 계량률", num(s.scale_rate, 1), "%",
           deltaChip(s.scale_rate, s.scale_rate_prev, { goodWhen: "up", pointUnit: true })
           + (state.scale_since
-            ? `<span class="muted small insight-metric-basis">도입 ${esc(state.scale_since)} 이후 ${num(s.scale_base_records)}건</span>`
+            ? `<span class="muted small insight-metric-basis">도입 ${esc(state.scale_since)} 이후 ${num(s.scale_base_records)}건 · 용수 제외</span>`
             : "")),
       metricCard("취소율", num(s.cancel_rate, 1), "%",
         deltaChip(s.cancel_rate, s.cancel_rate_prev, { goodWhen: "down", pointUnit: true })),
@@ -139,7 +139,7 @@
 
     $("insight-quality-metrics").innerHTML = [
       metricCard("수동 입력 배합", num(s.manual_records), "건",
-        `<span class="muted small">완료 ${num(s.records)}건 중</span>`),
+        '<span class="muted small">용수 제외</span>'),
       // 값은 건수인데 칩에 비율 증감을 달면 무엇이 변했다는 건지 어긋난다 — 비율은 글로 적는다.
       metricCard("취소 배합", num(s.canceled_records), "건",
         `<span class="muted small">취소율 ${num(s.cancel_rate, 1)}%</span>`),

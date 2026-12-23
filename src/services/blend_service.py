@@ -136,6 +136,24 @@ def not_test_clause(connection: sqlite3.Connection, alias: str = "") -> str:
     return f"COALESCE({prefix}is_test, 0) = 0"
 
 
+def scale_target_clause(connection: sqlite3.Connection, alias: str) -> str:
+    """저울 계량 대상 기록만 남기는 WHERE 조각 — 용수 분류를 뺀다.
+
+    용수는 저울을 쓰지 않으므로 항상 수동 입력으로 남는다. 섞어 세면 저울 계량률이
+    낮아지고 용수 담당자가 '수동 비율 100%'로 보인다. 레시피를 모르는 기록은 대상으로
+    본다(total_limit_applies 와 같은 규칙). 분류 컬럼이 없는 구버전 스키마는 '1=1'.
+    """
+    if not (
+        _table_has_column(connection, "recipes", "category")
+        and _table_has_column(connection, "blend_records", "recipe_id")
+    ):
+        return "1=1"
+    return (
+        f"NOT EXISTS (SELECT 1 FROM recipes sc WHERE sc.id = {alias}.recipe_id"
+        f" AND sc.category = '{TOTAL_LIMIT_EXEMPT_CATEGORY}')"
+    )
+
+
 def test_filter_clause(
     connection: sqlite3.Connection, mode: str, alias: str = ""
 ) -> str:
@@ -945,6 +963,8 @@ def mistake_stats(
       - 수동 입력(manual_entry): 저울 PRINT 가 아닌 손입력으로 계량된 것(저울 미사용).
       - 취소(status='canceled'): 잘못 등록해 취소된 기록.
     작업자별은 기록 단위(manual_entry 는 배치 플래그), 자재별은 상세 행 단위로 센다.
+    수동 입력은 저울 대상 기록만 센다(용수 제외). 저울 대상이 한 건도 없는 작업자의
+    manual_rate 는 0 이 아니라 None(해당 없음)이다.
     """
     def _date_clause(col: str) -> tuple[str, list[Any]]:
         parts: list[str] = []
@@ -961,11 +981,15 @@ def mistake_stats(
     # 시험 배합 제외(계약 §6) — 시험의 수동 입력·취소를 작업자 이상 통계에 세면 안 된다.
     not_test = not_test_clause(connection)
     not_test_r = not_test_clause(connection, "r")
+    target = scale_target_clause(connection, "blend_records")
+    target_r = scale_target_clause(connection, "r")
     worker_rows = connection.execute(
         f"""
         SELECT worker,
                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS records,
-               SUM(CASE WHEN status = 'completed' AND manual_entry = 1 THEN 1 ELSE 0 END) AS manual_records,
+               SUM(CASE WHEN status = 'completed' AND {target} THEN 1 ELSE 0 END) AS scale_records,
+               SUM(CASE WHEN status = 'completed' AND manual_entry = 1 AND {target}
+                        THEN 1 ELSE 0 END) AS manual_records,
                SUM(CASE WHEN status = 'canceled' THEN 1 ELSE 0 END) AS canceled_records
         FROM blend_records
         WHERE COALESCE(is_bulk_regenerated, 0) = 0 AND {not_test} {wclause}
@@ -979,12 +1003,13 @@ def mistake_stats(
     for r in worker_rows:
         records = int(r["records"] or 0)
         manual = int(r["manual_records"] or 0)
+        scale_records = int(r["scale_records"] or 0)
         by_worker.append({
             "worker": r["worker"],
             "records": records,
             "manual_records": manual,
             "canceled_records": int(r["canceled_records"] or 0),
-            "manual_rate": round(manual / records * 100, 1) if records else 0.0,
+            "manual_rate": round(manual / scale_records * 100, 1) if scale_records else None,
         })
 
     mclause, mparams = _date_clause("r.work_date")
@@ -996,7 +1021,7 @@ def mistake_stats(
         FROM blend_details d
         JOIN blend_records r ON r.id = d.blend_record_id
         WHERE r.status = 'completed' AND COALESCE(r.is_bulk_regenerated, 0) = 0
-          AND {not_test_r} {mclause}
+          AND {not_test_r} AND {target_r} {mclause}
         GROUP BY d.material_name
         ORDER BY manual_rows DESC, d.material_name ASC
         """,
@@ -1063,12 +1088,13 @@ def _analysis_core(
     아닌 '해당 없음'이다.
     """
     wsql, params = _analysis_window(connection, start_date, end_date)
+    target = scale_target_clause(connection, "br")
     row = connection.execute(
         f"""
         SELECT COUNT(*) AS records,
                COALESCE(SUM(br.total_amount), 0) AS total_weight,
                COUNT(DISTINCT br.product_name) AS product_count,
-               SUM(CASE WHEN COALESCE(br.manual_entry, 0) = 1 THEN 1 ELSE 0 END) AS manual_records,
+               SUM(CASE WHEN COALESCE(br.manual_entry, 0) = 1 AND {target} THEN 1 ELSE 0 END) AS manual_records,
                SUM(CASE WHEN COALESCE(br.rescale_count, 0) > 0 THEN 1 ELSE 0 END) AS rescale_records,
                SUM(CASE WHEN COALESCE(br.oversize_total, 0) = 1 THEN 1 ELSE 0 END) AS oversize_records
         FROM blend_records br
@@ -1119,14 +1145,14 @@ def _analysis_core(
 
     # 저울 계량률 — 수동 입력의 반대편. 이 화면에서 '개선됐다'를 말할 수 있는 유일한
     # 비율 지표다(편차는 허용치 내로 강제되므로 신호가 되지 못한다). 도입일 이후
-    # 기록만 센다 — 그 전은 표시가 없어 '저울로 쟀다'와 구분되지 않는다.
+    # 기록만 센다 — 그 전은 표시가 없어 '저울로 쟀다'와 구분되지 않는다. 용수는 뺀다.
     scale_start = max(x for x in (start_date, scale_since) if x) if (start_date or scale_since) else None
     swhere, sparams = _analysis_window(connection, scale_start, end_date)
     scale_row = connection.execute(
         f"""
         SELECT COUNT(*) AS records,
                SUM(CASE WHEN COALESCE(br.manual_entry, 0) = 1 THEN 1 ELSE 0 END) AS manual
-        FROM blend_records br WHERE {swhere}
+        FROM blend_records br WHERE {swhere} AND {target}
         """,
         sparams,
     ).fetchone()
@@ -1227,17 +1253,20 @@ def analysis(
 
     # 계량률용 표본은 구간 안에서도 도입일 이후만 센다 — 도입일이 낀 달(7/1~7/9 는
     # 표시 없음, 7/10 부터 표시 있음)을 통째로 세면 그 달만 부풀려진다.
-    since_expr = "1" if not scale_since else "CASE WHEN br.work_date >= ? THEN 1 ELSE 0 END"
+    target = scale_target_clause(connection, "br")
+    since_expr = (
+        f"CASE WHEN {'br.work_date >= ? AND ' if scale_since else ''}{target} THEN 1 ELSE 0 END"
+    )
     since_params = [] if not scale_since else [scale_since, scale_since]
     trend_rows = connection.execute(
         f"""
         SELECT {bucket_expr} AS bucket,
                COUNT(*) AS records,
                COALESCE(SUM(br.total_amount), 0) AS weight_g,
-               SUM(CASE WHEN COALESCE(br.manual_entry, 0) = 1 THEN 1 ELSE 0 END) AS manual_records,
+               SUM(CASE WHEN COALESCE(br.manual_entry, 0) = 1 AND {target} THEN 1 ELSE 0 END) AS manual_records,
                SUM({since_expr}) AS scale_n,
                SUM(CASE WHEN {'br.work_date >= ? AND ' if scale_since else ''}
-                             COALESCE(br.manual_entry, 0) = 1 THEN 1 ELSE 0 END) AS scale_manual,
+                             COALESCE(br.manual_entry, 0) = 1 AND {target} THEN 1 ELSE 0 END) AS scale_manual,
                MIN(br.work_date) AS first_date
         FROM blend_records br
         WHERE {wsql}
@@ -3245,7 +3274,9 @@ def _viscosity_state_select_expr(connection: sqlite3.Connection) -> str:
                 행 중 name 또는 code 가 기록의 product_name 과 일치하는 것이 없다).
       done    — 관리 대상이고 viscosity_readings 에 등록(blend_record_id)이 있다.
       skipped — 관리 대상, 미등록, 측정 불가(viscosity_skips) 기록이 있다.
-      missing — 관리 대상인데 등록도 불가 기록도 없다(미등록 대기열).
+      missing — '매일 알림 대상'(remind_daily=1)인데 등록도 불가 기록도 없다.
+                알림을 끈 제품은 재도 되고 안 재도 되므로 na 로 둔다. 전부 missing 으로
+                표시하면 정말 재야 할 LOT 이 묻힌다(2026-12-23 사용자 결정).
 
     상태는 전부 SQL(CASE + EXISTS)로 계산한다 — 목록 행마다 쿼리를 더 치지 않는다.
     세 viscosity 테이블 중 하나라도 없는 구버전/단위테스트 스키마는 CASE 없이 상수
@@ -3280,6 +3311,12 @@ def _viscosity_state_select_expr(connection: sqlite3.Connection) -> str:
         if _table_has_column(connection, "blend_records", "is_test")
         else ""
     )
+    # remind_daily 는 후속 마이그레이션 컬럼 — 없는 스키마는 관리 대상 전부를 본다.
+    remind = (
+        " AND vpr.remind_daily = 1"
+        if _table_has_column(connection, "viscosity_products", "remind_daily")
+        else ""
+    )
     return (
         "CASE"
         + test_na +
@@ -3294,7 +3331,12 @@ def _viscosity_state_select_expr(connection: sqlite3.Connection) -> str:
         " WHEN EXISTS (SELECT 1 FROM viscosity_skips vsk"
         "              WHERE vsk.blend_record_id = blend_records.id)"
         " THEN 'skipped'"
-        " ELSE 'missing'"
+        " WHEN EXISTS (SELECT 1 FROM viscosity_products vpr"
+        "              WHERE vpr.is_active = 1" + remind +
+        "                AND (vpr.name = blend_records.product_name"
+        "                     OR vpr.code = blend_records.product_name))"
+        " THEN 'missing'"
+        " ELSE 'na'"
         " END AS viscosity_state"
     )
 

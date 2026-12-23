@@ -51,8 +51,8 @@ def _add_product(conn, code: str, name: str) -> int:
 
     return int(
         conn.execute(
-            "INSERT INTO viscosity_products (code, name, sigma_k, is_active, created_at) "
-            "VALUES (?, ?, 3, 1, ?)",
+            "INSERT INTO viscosity_products (code, name, sigma_k, is_active, remind_daily, created_at) "
+            "VALUES (?, ?, 3, 1, 1, ?)",
             (code, name, utc_now_text()),
         ).lastrowid
     )

@@ -448,11 +448,18 @@ def test_test_record_viscosity_state_never_missing():
     worker = "점도작업" + _uid()
     _worker_session(client, csrf, worker)
     rid = _import_recipe(client, csrf, product, [("원료A", 60), ("원료B", 40)])
-    # 점도 관리 대상으로 등록 — 이래야 정식 기록이 missing 이 된다.
+    # 점도 알림 대상으로 등록 — 이래야 정식 기록이 missing 이 된다.
     vp = client.post(
         "/api/viscosity/products", json={"code": product, "name": product}, headers=csrf()
     )
     assert vp.status_code == 200, vp.text
+    from src.db import get_connection
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE viscosity_products SET remind_daily = 1 WHERE code = ?", (product,)
+        )
+        conn.commit()
 
     prod = client.post("/api/blend/records", json={
         "recipe_id": rid, "product_name": product, "worker": "무시됨",

@@ -185,3 +185,24 @@ def test_partial_schema_missing_only_skips_also_falls_back_to_na():
     _add_viscosity_product(conn, name="PB", code="PB")
     rid = _add_record(conn, "PB")
     assert _state_of(conn, rid) == "na"
+
+
+def test_only_reminder_products_are_missing():
+    """알림을 끈 제품은 미등록이어도 na, 등록하면 done 은 그대로 보인다."""
+    conn = _make_db()
+    conn.execute(
+        "ALTER TABLE viscosity_products ADD COLUMN remind_daily INTEGER NOT NULL DEFAULT 0"
+    )
+    _add_viscosity_product(conn, name="APB", code="APB")
+    _add_viscosity_product(conn, name="N-TOP", code="N-TOP")
+    conn.execute("UPDATE viscosity_products SET remind_daily = 1 WHERE code = 'APB'")
+    apb = _add_record(conn, "APB")
+    ntop = _add_record(conn, "N-TOP")
+    measured = _add_record(conn, "N-TOP")
+    conn.execute(
+        "INSERT INTO viscosity_readings (product_id, viscosity, blend_record_id)"
+        " VALUES (2, 50.0, ?)", (measured,),
+    )
+    assert _state_of(conn, apb) == "missing"
+    assert _state_of(conn, ntop) == "na"
+    assert _state_of(conn, measured) == "done"

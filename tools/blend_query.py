@@ -434,6 +434,20 @@ def live_blocked_reason(args) -> str | None:
     return None
 
 
+def scale_target(conn) -> str:
+    """저울 대상 기록 조건 — 용수 제외(blend_service.scale_target_clause 와 같은 규칙)."""
+    cols = {
+        t: {c["name"] for c in conn.execute(f"PRAGMA table_info({t})")}
+        for t in ("recipes", "blend_records")
+    }
+    if "category" not in cols["recipes"] or "recipe_id" not in cols["blend_records"]:
+        return "1=1"
+    return (
+        "NOT EXISTS (SELECT 1 FROM recipes sc WHERE sc.id = br.recipe_id"
+        " AND sc.category = '용수')"
+    )
+
+
 def scale_since(conn) -> str | None:
     """저울 도입일 설정 — 계량률이 뜻을 갖는 시작점.
 
@@ -489,13 +503,14 @@ def q_schema(conn, _args) -> list[dict]:
 def q_summary(conn, args) -> list[dict]:
     """기간 요약 — 화면의 배합 분석 지표와 같은 정의."""
     where, params = _range_clause(args)
+    target = scale_target(conn)
     row = conn.execute(
         f"""
         SELECT COUNT(*) AS 배합건수,
                ROUND(COALESCE(SUM(br.total_amount), 0) / 1000.0, 2) AS 총생산량_kg,
                COUNT(DISTINCT br.product_name) AS 제품종수,
                COUNT(DISTINCT br.worker) AS 작업자수,
-               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 THEN 1 ELSE 0 END) AS 수동입력,
+               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 AND {target} THEN 1 ELSE 0 END) AS 수동입력,
                SUM(CASE WHEN COALESCE(br.rescale_count,0)>0 THEN 1 ELSE 0 END) AS 증량적용,
                SUM(CASE WHEN COALESCE(br.oversize_total,0)=1 THEN 1 ELSE 0 END) AS 상한초과,
                MIN(br.work_date) AS 첫작업일, MAX(br.work_date) AS 마지막작업일
@@ -519,8 +534,8 @@ def q_summary(conn, args) -> list[dict]:
         swhere += " AND br.work_date >= ?"
         sparams = [*sparams, since]
     srow = conn.execute(
-        f"SELECT COUNT(*) AS n, SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 THEN 1 ELSE 0 END)"
-        f" AS m FROM blend_records br WHERE {DONE}{swhere}",
+        f"SELECT COUNT(*) AS n, SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 AND {target} THEN 1 ELSE 0 END)"
+        f" AS m FROM blend_records br WHERE {DONE} AND {target}{swhere}",
         sparams,
     ).fetchone()
     n, m = int(srow["n"] or 0), int(srow["m"] or 0)
@@ -575,6 +590,7 @@ def q_materials(conn, args) -> list[dict]:
 def q_monthly(conn, args) -> list[dict]:
     """월별 추이 — 자재를 주면 그 자재 소비, 없으면 전체 생산량."""
     where, params = _range_clause(args)
+    target = scale_target(conn)
     if args.material:
         return rows_to_list(conn.execute(
             f"""
@@ -591,7 +607,7 @@ def q_monthly(conn, args) -> list[dict]:
         f"""
         SELECT substr(br.work_date,1,7) AS 월, COUNT(*) AS 배합건수,
                ROUND(SUM(br.total_amount)/1000.0, 2) AS 생산량_kg,
-               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 THEN 1 ELSE 0 END) AS 수동입력
+               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 AND {target} THEN 1 ELSE 0 END) AS 수동입력
         FROM blend_records br WHERE {DONE}{where}
         GROUP BY 월 ORDER BY 월
         """,
@@ -616,14 +632,15 @@ def q_material_lot(conn, args) -> list[dict]:
 
 def q_workers(conn, args) -> list[dict]:
     where, params = _range_clause(args)
+    target = scale_target(conn)
     return rows_to_list(conn.execute(
         f"""
         SELECT br.worker AS 작업자, COUNT(*) AS 완료,
                ROUND(SUM(br.total_amount)/1000.0, 2) AS 생산량_kg,
                COUNT(DISTINCT br.product_name) AS 제품종수,
-               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 THEN 1 ELSE 0 END) AS 수동입력,
-               ROUND(SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 THEN 1.0 ELSE 0 END)
-                     / COUNT(*) * 100, 1) AS 수동비율_퍼센트
+               SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 AND {target} THEN 1 ELSE 0 END) AS 수동입력,
+               ROUND(SUM(CASE WHEN COALESCE(br.manual_entry,0)=1 AND {target} THEN 1.0 ELSE 0 END)
+                     / NULLIF(SUM(CASE WHEN {target} THEN 1 ELSE 0 END), 0) * 100, 1) AS 수동비율_퍼센트
         FROM blend_records br WHERE {DONE}{where}
         GROUP BY br.worker ORDER BY 완료 DESC
         """,

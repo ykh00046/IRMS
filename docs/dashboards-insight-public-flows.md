@@ -97,7 +97,7 @@ docstring L1-14). 배합은 편차 0 강제 저장이라 편차 지표 없음.
 | 섹션(패널) | 프론트 로더 | 엔드포인트 | 서비스 함수 | 기간 필터 |
 |-----------|------------|-----------|-------------|-----------|
 | 자재별 사용량 | `loadMaterials` (L77) | `GET /api/blend/material-usage` (`blend_routes` L112) | `material_usage` (L341) | 적용 |
-| 이상 통계(수동입력·취소) | `loadMistakes` (L237) | `GET /api/blend/mistake-stats` (L130) | `mistake_stats` (L436) | 적용 |
+| 이상 통계(수동입력·취소) | `renderQualityTables` | `GET /api/blend/analysis` 의 `quality` | `mistake_stats` | 적용 |
 | 자재 LOT 추적(→ /lot-history) | `traceMaterialLot` (lot_history.js) | `GET /api/blend/material-lot-trace` (L200) | `trace_material_lot` (L580) | **무시(전 기간)** |
 | 제품별 배합 빈도 | `loadProducts` (L169) | `GET /api/blend/product-usage` (L121) | `product_usage` (L391) | 적용 |
 | 배치 상세 | `loadDetails` (L190) | `GET /api/blend/batch-details` (L139) | `batch_details` (L516) | 적용 + `product` |
@@ -114,6 +114,9 @@ docstring L1-14). 배합은 편차 0 강제 저장이라 편차 지표 없음.
 - **이상 통계**(`mistake_stats` L436): 편차 강제로 편차 무의미 → 대신 **수동 입력
   (저울 미사용, manual_entry=1)** + **취소(canceled)** 를 신호로 집계. 작업자별(기록
   단위)·자재별(상세 행 단위). 수동 입력 0인 자재는 표에서 제외(L505).
+  수동 입력과 저울 계량률은 **용수 분류를 뺀다**(`scale_target_clause`, 2026-12-23).
+  용수는 저울을 쓰지 않아 항상 수동으로 남는다. 옛 단독 경로 `/blend/mistake-stats` 는
+  가림 없이 이름과 비율을 내주고 화면도 쓰지 않아 같은 날 제거했다.
   **작업자별 수동 입력은 책임자 전용**(`_mask_worker_manual_stats`, 2026-08-10) — 기록
   목록에서 `_mask_manual_entry` 가 가리는 사실을 분석 화면이 이름과 함께 집계로 흘리고
   있었다. 비책임자에게는 `manual_records`/`manual_rate` 가 **None**(0 이 아니라 '알 수
@@ -238,8 +241,7 @@ material_usage.py`, `test_public_rescale_alerts.py`.
 ### 권한·정보 노출
 
 - **[GAP] 대시보드/배합 분석 API 전면 무인증** — `/api/dashboard/*`,
-  `/api/blend/material-usage|product-usage|batch-details|material-lot-trace|
-  mistake-stats` 는 인증 의존성이 없다(`api.py` L61,66; 각 라우터에 `Depends` 인증
+  `/api/blend/material-usage|product-usage|batch-details|material-lot-trace` 는 인증 의존성이 없다(`api.py` L61,66; 각 라우터에 `Depends` 인증
   없음). 작업자 실명(`dashboard_workers` L162), 제품·물량, 자재 LOT, 배치 상세가
   내부망 누구에게나 열린다. internal_only 보호는 `/api/public/*` 에만 적용
   (`main.py` L65-70). 현재 내부망 전제라 정책상 개방이나, 터널/외부 노출 시 즉시

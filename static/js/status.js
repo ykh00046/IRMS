@@ -382,9 +382,9 @@ document.addEventListener("DOMContentLoaded", () => {
       chips += ' <span class="status-chip status-canceled" title="취소된 기록 · 상세에서 복원할 수 있습니다">취소됨</span>';
     }
     chips += rescaleBadge(r);
-    // 점도 관리 대상인데 등록이 없는 기록 — 점도 관리 화면으로 갈 신호(취소분에는 붙이지 않는다).
+    // 점도 알림 대상(remind_daily)인데 등록이 없는 기록 — 점도 관리 화면으로 갈 신호(취소분에는 붙이지 않는다).
     if (r.viscosity_state === "missing" && r.status !== "canceled") {
-      chips += ' <span class="status-chip status-visc-missing" title="점도 관리 대상인데 점도가 등록되지 않았습니다">점도 미입력</span>';
+      chips += ' <span class="status-chip status-visc-missing" title="점도 알림 대상인데 점도가 등록되지 않았습니다">점도 미입력</span>';
     }
     chips += bulkBadge(r);
     if (!chips.trim()) chips = ' <span class="status-chip status-done">완료</span>';

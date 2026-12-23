@@ -390,3 +390,41 @@ def test_scale_rate_is_none_when_no_record_falls_after_the_date():
     summary = bs.analysis(conn, None, None)["summary"]
     assert summary["scale_rate"] is None      # 0.0 이 아니라 '해당 없음'
     assert summary["scale_base_records"] == 0
+
+
+def test_water_recipes_are_left_out_of_scale_stats() -> None:
+    """용수는 저울 대상이 아니다. 생산 수치에는 남고 계량률·수동 통계에서만 빠진다."""
+    conn = _make_db()
+    conn.executescript(
+        "ALTER TABLE blend_records ADD COLUMN recipe_id INTEGER;"
+        "CREATE TABLE recipes (id INTEGER PRIMARY KEY, category TEXT);"
+        "INSERT INTO recipes VALUES (1, '용수'), (2, '합성');"
+    )
+    rows = [("물담당", 1, 1), ("물담당", 1, 1), ("김철수", 2, 1), ("김철수", 2, 0),
+            ("이영희", None, 0), ("이영희", None, 1)]
+    for day, (worker, recipe_id, manual) in enumerate(rows, start=2):
+        rid = _add(conn, date=f"2026-03-{day:02d}", worker=worker, manual=manual,
+                   materials=[("정제수" if recipe_id == 1 else "PB", 10, 10, 0)])
+        conn.execute("UPDATE blend_records SET recipe_id = ? WHERE id = ?", (recipe_id, rid))
+        conn.execute(
+            "UPDATE blend_details SET manual_entry = ? WHERE blend_record_id = ?", (manual, rid)
+        )
+
+    d = bs.analysis(conn, "2026-03-01", "2026-03-31")
+    s = d["summary"]
+    assert s["records"] == 6                       # 생산 건수는 그대로
+    assert s["scale_base_records"] == 4            # 용수 2건 제외, 레시피 없는 기록은 포함
+    assert s["manual_records"] == 2
+    assert s["scale_rate"] == 50.0
+    assert d["trend"][0]["scale_rate"] == 50.0
+    assert d["trend"][0]["records"] == 6
+    by_worker = {w["worker"]: w for w in d["quality"]["by_worker"]}
+    assert by_worker["물담당"]["records"] == 2
+    assert by_worker["물담당"]["manual_records"] == 0
+    assert by_worker["물담당"]["manual_rate"] is None   # 0% 가 아니라 해당 없음
+    assert by_worker["김철수"]["manual_rate"] == 50.0
+    assert [m["material_name"] for m in d["quality"]["by_material"]] == ["PB"]
+
+    # 저울 도입일이 있어도 같은 기준이다.
+    core = bs._analysis_core(conn, "2026-03-01", "2026-03-31", "2026-03-04")
+    assert (core["scale_base_records"], core["scale_rate"]) == (4, 50.0)
