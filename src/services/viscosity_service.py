@@ -12,8 +12,8 @@
 - run: 연속 N회 단조 상승/하락
 - shift: 중심선 한쪽으로 연속 M회 치우침
 
-Plan:   docs/01-plan/features/viscosity-analysis.plan.md
-Design: docs/02-design/features/viscosity-analysis.design.md
+Plan:   docs/archive/2026-pdca/01-plan/features/viscosity-analysis.plan.md
+Design: docs/archive/2026-pdca/02-design/features/viscosity-analysis.design.md
 """
 
 import sqlite3

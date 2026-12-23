@@ -1,25 +1,36 @@
-# IRMS 문서 인덱스
+# BRM 문서 목차
 
-> 잉크 레시피 관리 시스템(IRMS) PDCA 문서 현황
+지금 동작을 설명하는 문서만 여기에 둡니다. 코드와 다르면 코드가 맞습니다.
 
-## Active
+## 업무 흐름
 
-| Feature | Match Rate | Phase | 문서 |
-|---------|:----------:|-------|------|
-| attendance-public-api-hardening (근태 인증·공개 API 보호) | 100% | PDCA 완료, QA PASS | [Plan](01-plan/features/attendance-public-api-hardening.plan.md) · [Design](02-design/features/attendance-public-api-hardening.design.md) · [Analysis](03-analysis/features/attendance-public-api-hardening.analysis.md) · [QA](05-qa/attendance-public-api-hardening.qa-report.md) · [Report](04-report/features/attendance-public-api-hardening.report.md) |
-| weighing-variance-analysis (계량 편차 분석 대시보드) | ~99% | PDCA 완료 (215 tests passed), ⚠ HTML 언어 외부충돌 결정대기 | [Plan](01-plan/features/weighing-variance-analysis.plan.md) · [Design](02-design/features/weighing-variance-analysis.design.md) · [Analysis](03-analysis/features/weighing-variance-analysis.analysis.md) · [QA](05-qa/weighing-variance-analysis.qa-report.md) · [Report](04-report/features/weighing-variance-analysis.report.md) |
-| forecast-dashboard-alert (운영 대시 발주 임박 알림) | ~99% | PDCA 완료 (71/71), 브라우저 스모크 검증 | [Plan](01-plan/features/forecast-dashboard-alert.plan.md) · [Design](02-design/features/forecast-dashboard-alert.design.md) · [Analysis](03-analysis/features/forecast-dashboard-alert.analysis.md) · [Report](04-report/features/forecast-dashboard-alert.report.md) |
-| material-forecast (자재 소모량 예측·발주 추천) | ~99% | PDCA 완료, 운영자 파라미터 설정 대기 | [Plan](01-plan/features/material-forecast.plan.md) · [Design](02-design/features/material-forecast.design.md) · [Analysis](03-analysis/features/material-forecast.analysis.md) · [Report](04-report/features/material-forecast.report.md) |
-| cloudflare-tunnel (외부 접속 + 보안 헤더 강화) | 98% | Report 완료, 운영자 sign-off 대기 | [Plan](01-plan/features/cloudflare-tunnel.plan.md) · [Design](02-design/features/cloudflare-tunnel.design.md) · [Analysis](03-analysis/features/cloudflare-tunnel.analysis.md) · [Report](04-report/features/cloudflare-tunnel.report.md) |
+- [배합·계량](blend-weighing-flows.md)
+- [시험 배합](test-blend-design.md)
+- [배합 기록·배합일지](records-dhr-flows.md)
+- [레시피 관리](recipe-management-flows.md)
+- [품목코드·자재](item-code-materials-flows.md)
+- [점도](viscosity-flows.md)
+- [대시보드·배합 분석·공개 API](dashboards-insight-public-flows.md)
+- [근태](attendance-flows.md)
+- [근태허가원 수집](attendance-approvals.md)
+- [로그인·권한](auth-session-flows.md)
 
----
+## 운영
 
-## Archive
+- [기동·자동 업데이트](ops-infra-flows.md)
+- [백업·복구](ops-backup-restore.md)
+- [품목코드 이관](ops-item-code-migration.md)
+- [외부 접속](external-access.md)
 
-| 월 | Feature | Match Rate | 문서 인덱스 |
-|----|---------|------------|-------------|
-| 2026-03 | irms (PoC 1차) | 92% | [archive index](archive/2026-03/_INDEX.md) |
-| 2026-03 | irms-improvements (품질 개선) | 97.6% | [archive index](archive/2026-03/_INDEX.md) |
-| 2026-05 | split-large-files (Phase 1 — Python) | 99% | [archive index](archive/2026-05/_INDEX.md) |
-| 2026-05 | split-common-js (Phase 2 — JavaScript) | 99% | [archive index](archive/2026-05/_INDEX.md) |
-| 2026-05 | split-management-js (Phase 3 — JavaScript) | 99% | [archive index](archive/2026-05/_INDEX.md) |
+## 개발 기준
+
+- [화면 표준](ui-standard.md)
+- [DB 변경 규칙](migrations.md)
+
+## 보관
+
+끝난 계획서·설계서·보고서입니다. 지금은 없는 기능(발주 예측 등)도 들어 있으니 현재 동작의 근거로 쓰지 않습니다.
+
+- [2026-pdca](archive/2026-pdca/): 2026년 4~11월 계획·설계·분석·보고, 옛 코드 리뷰와 하반기 로드맵
+- [2026-03](archive/2026-03/_INDEX.md) · [2026-04](archive/2026-04/_INDEX.md) · [2026-05](archive/2026-05/_INDEX.md): 초기 기능별 문서
+- [portfolio-audit-202607](archive/portfolio-audit-202607/): 2026년 7월 전체 감사

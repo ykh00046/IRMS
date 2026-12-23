@@ -3,7 +3,7 @@
 보고서 우선(report-first). 기본 실행은 읽기 전용 매칭 보고서만 출력하고, ``--apply`` 를
 줘야 '확정 후보(1건 히트)'만 DB 에 반영한다. 모호(2건 이상)·미매칭은 항상 보고만 한다.
 
-설계: docs/01-plan/features/item-code.plan.md §2·§7. P1 산출물(item_code_master,
+설계: docs/archive/2026-pdca/01-plan/features/item-code.plan.md §2·§7. P1 산출물(item_code_master,
 materials.code, recipes.product_code)을 전제로 동작.
 
 매칭 규칙(요약 — spec 참고):

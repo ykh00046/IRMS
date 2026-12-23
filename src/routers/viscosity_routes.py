@@ -8,8 +8,8 @@
     require_access_level("manager") 로 건다(라우터 단위 wiring). 화면은 설정/삭제 버튼을
     can_manage 로 숨기므로, 관리 세션에서는 이 강제가 투명하다.
 
-Plan:   docs/01-plan/features/viscosity-analysis.plan.md
-Design: docs/02-design/features/viscosity-analysis.design.md
+Plan:   docs/archive/2026-pdca/01-plan/features/viscosity-analysis.plan.md
+Design: docs/archive/2026-pdca/02-design/features/viscosity-analysis.design.md
 
 Endpoints:
     GET    /viscosity/overview                  (개방)

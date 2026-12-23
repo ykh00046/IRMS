@@ -1,6 +1,6 @@
 """Unit + route tests for viscosity-analysis.
 
-Design: docs/02-design/features/viscosity-analysis.design.md
+Design: docs/archive/2026-pdca/02-design/features/viscosity-analysis.design.md
 """
 
 from __future__ import annotations

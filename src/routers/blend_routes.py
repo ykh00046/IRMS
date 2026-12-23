@@ -3,8 +3,8 @@
 접근: 점도 화면과 동일하게 로그인 없이 사내 공용 단말에서 사용. 작성자는 로그인
 사용자가 있으면 그 이름, 없으면 '현장' 으로 기록.
 
-Plan:   docs/01-plan/features/blend-overhaul.plan.md
-Design: docs/02-design/features/blend-overhaul.design.md
+Plan:   docs/archive/2026-pdca/01-plan/features/blend-overhaul.plan.md
+Design: docs/archive/2026-pdca/02-design/features/blend-overhaul.design.md
 
 Endpoints:
     GET    /blend/recipes                     배합용 레시피 목록 (최신 개정판만)

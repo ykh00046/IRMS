@@ -1,6 +1,6 @@
 """item-code P3 — 임포트 검증 3단 판정 + 코드 부여 + product_code 승계 검증.
 
-설계: docs/01-plan/features/item-code.plan.md §3. spec:
+설계: docs/archive/2026-pdca/01-plan/features/item-code.plan.md §3. spec:
 scratchpad/item-code-p3-spec.md.
 
 커버(신규 tests/test_import_item_code.py):

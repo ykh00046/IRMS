@@ -4,7 +4,7 @@ IRMS 레시피(절대중량 g)를 비율(%)로 환산해 임의 배치 총량에
 산출하고, 작업자가 실제 계량량·자재 LOT·작업자·저울을 입력해 배합 실적(blend_record)
 으로 저장한다. product_lot 은 {제품명}{YYMMDD}{순번:02d} 로 자동 생성.
 
-Design: docs/02-design/features/blend-overhaul.design.md
+Design: docs/archive/2026-pdca/02-design/features/blend-overhaul.design.md
 원본:  C:/X/Program-estimation/v3 (models/data_manager.py, lot_utils.py, excel_exporter.py)
 
 NOTE: 1차 증분은 기록 중심이다. 자동 재고 차감은 기존 계량(weighing)과의 이중 차감을

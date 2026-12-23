@@ -1,6 +1,6 @@
 """serve.py 운영 함수 단위 테스트 — 일일 백업·보존 정리·lock 파일 선택.
 
-Plan: docs/01-plan/roadmap-2026H2.md Phase 1 (P1-1, P1-3).
+Plan: docs/archive/2026-pdca/01-plan/roadmap-2026H2.md Phase 1 (P1-1, P1-3).
 free_port 는 시스템 프로세스를 죽이므로 여기서 실행하지 않는다(존재만 확인).
 """
 

@@ -1,6 +1,6 @@
 """Unit + route tests for blend-overhaul (배합 실적 / 잉크 계량 재구축).
 
-Design: docs/02-design/features/blend-overhaul.design.md
+Design: docs/archive/2026-pdca/02-design/features/blend-overhaul.design.md
 """
 
 from __future__ import annotations

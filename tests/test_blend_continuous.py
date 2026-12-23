@@ -1,6 +1,6 @@
 """이어서 계량(연속 배합) — 한 레시피·동일 총량으로 N개 로트를 한 번에 저장하는 API 테스트.
 
-설계: docs/02-design/features/blend-overhaul.design.md
+설계: docs/archive/2026-pdca/02-design/features/blend-overhaul.design.md
 스펙: scratchpad/continuous-blend-backend-spec.md
 
 핵심 규칙:

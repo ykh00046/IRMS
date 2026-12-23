@@ -1,98 +1,52 @@
-# IRMS
+# BRM (배합·레시피 관리)
 
-IRMS(Ink Recipe Management System) PoC 구현입니다.
+원료생산팀의 배합 실적과 레시피를 기록·관리하는 사내 웹 프로그램입니다.
+화면 이름은 BRM이고, 코드와 환경변수 이름은 옛 이름 IRMS를 그대로 씁니다.
 
-## Run
+## 하는 일
 
-```bash
-python tools/bootstrap_irms.py --run-smoke
-source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
-uvicorn src.main:app --reload
-```
+- **배합**: 레시피대로 계량하고 자재 LOT과 함께 저장합니다. 여러 로트를 이어서 재는 다중 계량과 시험 배합도 있습니다.
+- **배합 기록**: 저장된 기록을 찾아 배합일지(DHR)를 Excel·PDF로 냅니다.
+- **점도**: 반제품 점도를 등록하고 추세와 이상을 봅니다.
+- **레시피·자재**: 레시피 버전, 반응기별 지정, 품목코드, ERP 자재 LOT을 관리합니다.
+- **분석**: 배합 분석, LOT 이력, LOT 대사를 봅니다.
+- **근태**: 근태 조회와 근태허가원 대조를 합니다.
 
-Windows quick start:
+저울은 현장 PC의 「IRMS 현장 도우미」(`tray_client/`)가 배합 화면에 연결합니다.
+도우미는 근태·점도·증량 알림도 띄웁니다.
+재고 대시보드(Dashboard-Raw_material)가 이 서버에서 자재 사용량을 읽어 갑니다.
+
+모든 레시피 값의 단위는 `g`입니다.
+
+## 개발 PC에서 실행
 
 ```bat
-python tools\\bootstrap_irms.py --run-smoke
+python tools\bootstrap_irms.py --run-smoke
 run_irms.bat
 ```
 
-Windows intranet run (no auto-reload):
+브라우저에서 `http://127.0.0.1:8000/`을 엽니다.
+
+시험은 아래와 같이 돌립니다.
 
 ```bat
-python tools\\bootstrap_irms.py
-run_irms_intranet.bat
+.venv\Scripts\python -m pytest tests
+node --test tests/js/*.test.js
 ```
 
-브라우저:
+pytest를 같은 폴더에서 동시에 두 번 돌리면 시험 DB가 겹쳐 가짜 실패가 납니다.
 
-- `http://127.0.0.1:8000/`
-- `http://127.0.0.1:8000/management`
-- `http://127.0.0.1:8000/insight`
+## 운영 PC
 
-운영 기준:
+- `run_auto.bat` 하나로 서버(포트 9000)를 켭니다. `main`에 푸시한 내용은 약 10분 안에 자동으로 적용됩니다.
+- DB는 매일, 그리고 업데이트 직전에 자동 백업됩니다.
+- 운영 기동은 `docs/ops-infra-flows.md`, 백업과 복구는 `docs/ops-backup-restore.md`를 봅니다.
 
-- 모든 레시피 값 단위는 `g` 고정
-- 계량 모드는 수동 진행 (저울 연계 없음)
+환경변수는 `.env.example`에 모두 있습니다. 운영에서는 `IRMS_ENV=production`과 `IRMS_SESSION_SECRET`이 필요합니다.
 
-## Environment
+## 문서
 
-- `IRMS_ENV`: 기본값 `development`. `production` 등 비개발 값에서는 보안 기본값이 더 엄격해집니다.
-- `IRMS_SESSION_SECRET`: 세션 서명 키. 운영 경로에서는 반드시 설정해야 합니다.
-- `IRMS_REQUIRE_SESSION_SECRET`: `1`이면 `IRMS_SESSION_SECRET` 미설정 시 부팅 실패.
-- `IRMS_SEED_DEMO_DATA`: `1`이면 데모 계정/샘플 데이터를 자동 생성. 개발 기본값은 `1`, 비개발 기본값은 `0`.
-- `IRMS_DATA_DIR`: 런타임 SQLite 경로. 기본값은 프로젝트 내부 `data/`.
-
-운영 예시:
-
-```bash
-export IRMS_ENV=production
-export IRMS_SESSION_SECRET='replace-with-real-secret'
-export IRMS_DATA_DIR=/var/lib/irms
-uvicorn src.main:app --host 0.0.0.0 --port 8000
-```
-
-## Runtime Artifact Policy
-
-- 운영 경로에서는 `IRMS_DATA_DIR`를 프로젝트 바깥 런타임 디렉터리로 지정하는 것을 권장합니다.
-- `data/`는 로컬 개발용 기본값으로만 사용합니다.
-- `tmp_*`, `tmp_e2e_artifacts/`, `tmp_e2e_runtime/`, `__pycache__/` 같은 디렉터리는 런타임/테스트 산출물이며 소스 기준으로 취급하지 않습니다.
-- `.gitignore`는 위 런타임 산출물과 SQLite WAL 파일을 무시하도록 정리했습니다.
-
-## Smoke Check
-
-Bootstrap + smoke in one step:
-
-```bash
-python tools/bootstrap_irms.py --run-smoke
-```
-
-Options:
-
-- `--venv-dir <path>`: create/use a different virtual environment path
-- `--skip-install`: reuse an existing environment without reinstalling packages
-- `--run-smoke`: run `tools/smoke_irms.py` inside the bootstrapped environment after install
-
-개발 smoke:
-
-```bash
-python tools/smoke_irms.py --mode development --seed-demo-data
-```
-
-운영 smoke:
-
-```bash
-python tools/smoke_irms.py \
-  --mode production \
-  --session-secret 'replace-with-real-secret' \
-  --data-dir ./.tmp-tests/smoke_runtime \
-  --check-health \
-  --clean
-```
-
-이 스크립트는 다음을 확인합니다.
-
-- `src/` 파이썬 파일 `py_compile`
-- 앱 import 및 `create_app()` 성공
-- `/health` 라우트 존재 여부
-- 선택 시 `/health` 요청 응답
+- `CLAUDE.md`: 구조, 명령, 개발 규칙
+- `docs/_INDEX.md`: 현재 문서 목차
+- `docs/ui-standard.md`: 화면을 고치기 전에 읽는 기준
+- `docs/archive/`: 끝난 계획서와 보고서. 지금 동작의 근거로 쓰지 않습니다.

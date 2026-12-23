@@ -199,5 +199,5 @@ python -m src.main
 
 ## 4. 문서 링크
 
-- 계획서: [`docs/01-plan/features/notice-tray-client.plan.md`](../docs/01-plan/features/notice-tray-client.plan.md)
-- 설계서: [`docs/02-design/features/notice-tray-client.design.md`](../docs/02-design/features/notice-tray-client.design.md)
+- 계획서: [`docs/archive/2026-pdca/01-plan/features/notice-tray-client.plan.md`](../docs/archive/2026-pdca/01-plan/features/notice-tray-client.plan.md)
+- 설계서: [`docs/archive/2026-pdca/02-design/features/notice-tray-client.design.md`](../docs/archive/2026-pdca/02-design/features/notice-tray-client.design.md)

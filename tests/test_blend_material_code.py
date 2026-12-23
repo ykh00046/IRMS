@@ -3,7 +3,7 @@
 자재 '코드'가 분류(category) 가 아닌 진짜 ERP 품목코드(materials.code) 가 되는지,
 그리고 /public/material-usage 의 erp_code 가 materials.code 를 최우선으로 쓰는지.
 
-Spec: scratchpad/item-code-p4-spec.md (docs/01-plan/features/item-code.plan.md §1·§4).
+Spec: scratchpad/item-code-p4-spec.md (docs/archive/2026-pdca/01-plan/features/item-code.plan.md §1·§4).
 기존 blend 테스트 픽스처(test_blend.py 의 _make_db/_seed_recipe) 스타일을 따르되,
 스키마에 materials.code · material_aliases 를 추가한다(test_import_parser 선례).
 """
